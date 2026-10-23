@@ -21,7 +21,7 @@ const SITE = {
   availability: 'Open to Product Manager roles',
   url: 'https://subhamsnetworks.in',
   linkedin: 'https://www.linkedin.com/in/venkata-pavan-kumar-server',
-  devto: 'https://dev.to/vpkstarspace',
+
   youtube: 'https://youtube.com/shorts/9GhIOfa2z4U'
 };
 
@@ -163,7 +163,7 @@ const PERSON_SCHEMA = {
   name: SITE.name,
   jobTitle: SITE.role,
   url: SITE.url,
-  sameAs: [SITE.linkedin, SITE.devto]
+  sameAs: [SITE.linkedin]
 };
 
 /* ==========================================================================
@@ -860,7 +860,7 @@ function SiteFooter() {
     <footer className="footer">
       <div className="footer-links">
         <a href={SITE.linkedin} target="_blank" rel="noopener noreferrer">LinkedIn</a>
-        <a href={SITE.devto} target="_blank" rel="noopener noreferrer">Dev.to</a>
+      
         <a href={SITE.youtube} target="_blank" rel="noopener noreferrer">YouTube</a>
         <Link to="/legal">Privacy policy and terms</Link>
       </div>
