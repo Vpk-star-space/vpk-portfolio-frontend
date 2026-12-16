@@ -812,7 +812,7 @@ function AskBox({ ready }) {
   aria-label="Ask my AI about Pavan and his work"
   value={query}
   maxLength={200}
-  autoComplete="new-password"
+  autoComplete="off"
   autoCorrect="off"
   autoCapitalize="none"
   spellCheck="false"
@@ -1799,60 +1799,69 @@ function ContactChat({ standalone = false }) {
           </div>
         )}
 
-        <form className="chat-form wa-form" onSubmit={handleSend}>
-          <div className={`wa-input-pill${chatReason || overWordLimit ? ' is-error' : ''}${inputLocked ? ' is-disabled' : ''}`}>
-            <button
-              type="button"
-              className="wa-emoji-toggle"
-              disabled={inputLocked}
-              onClick={() => setShowEmoji(value => !value)}
-              aria-label="Insert emoji"
-            >
-              <Plus size={19} />
-            </button>
-            <input
-              className="wa-input"
-              value={message}
-              disabled={inputLocked}
-              onFocus={() => {
-                setTimeout(() => {
-                  if (bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollHeight;
-                }, 280);
-              }}
-              onChange={(event) => {
-                const val = event.target.value;
-                setMessage(val);
-                if (chatReason && chatReason.tone !== 'banned') setChatReason(null);
-                if (socket.connected && !inputLocked) {
-                  socket.emit('visitor_typing', { typing: Boolean(val.trim()) });
-                  clearTimeout(visitorTypingTimer.current);
-                  visitorTypingTimer.current = setTimeout(() => {
-                    socket.emit('visitor_typing', { typing: false });
-                  }, 2200);
-                }
-              }}
-              placeholder={
-                isBanned
-                  ? 'Blocked by Subhams Shield'
-                  : waitingForReply
-                    ? 'Waiting for Pavan to reply\u2026'
-                    : 'Message'
-              }
-              aria-label="Your message"
-              maxLength={MAX_CHAT_CHARS}
-              autoComplete="off"
-              enterKeyHint="send"
-            />
-          </div>
-          <button
-            type="submit"
-            className="wa-send-btn"
-            disabled={inputLocked || !message.trim() || overWordLimit}
-            aria-label="Send message"
-          >
-            <Send size={18} />
-          </button>
-        </form>
+        <form className="chat-form wa-form" onSubmit={handleSend} autoComplete="off">
+  <div className={`wa-input-pill${chatReason || overWordLimit ? ' is-error' : ''}${inputLocked ? ' is-disabled' : ''}`}>
+    <button
+      type="button"
+      className="wa-emoji-toggle"
+      disabled={inputLocked}
+      onClick={() => setShowEmoji(value => !value)}
+      aria-label="Insert emoji"
+    >
+      <Plus size={19} />
+    </button>
+    <textarea
+      rows={1}
+      className="wa-input"
+      value={message}
+      disabled={inputLocked}
+      onFocus={() => {
+        setTimeout(() => {
+          if (bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollHeight;
+        }, 280);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' && !event.shiftKey) {
+          event.preventDefault();
+          handleSend(event);
+        }
+      }}
+      onChange={(event) => {
+        const val = event.target.value;
+        setMessage(val);
+        if (chatReason && chatReason.tone !== 'banned') setChatReason(null);
+        if (socket.connected && !inputLocked) {
+          socket.emit('visitor_typing', { typing: Boolean(val.trim()) });
+          clearTimeout(visitorTypingTimer.current);
+          visitorTypingTimer.current = setTimeout(() => {
+            socket.emit('visitor_typing', { typing: false });
+          }, 2200);
+        }
+      }}
+      placeholder={
+        isBanned
+          ? 'Blocked by Subhams Shield'
+          : waitingForReply
+            ? 'Waiting for Pavan to reply\u2026'
+            : 'Message'
+      }
+      aria-label="Your message"
+      maxLength={MAX_CHAT_CHARS}
+      autoComplete="off"
+      enterKeyHint="send"
+      style={{ resize: 'none', overflowY: 'hidden' }}
+    />
+  </div>
+  <button
+    type="submit"
+    className="wa-send-btn"
+    disabled={inputLocked || !message.trim() || overWordLimit}
+    aria-label="Send message"
+  >
+    <Send size={18} />
+  </button>
+</form>
+
       </div>
     </div>
   );
