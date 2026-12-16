@@ -797,28 +797,32 @@ function AskBox({ ready }) {
       <div className={`ask-field glow${open ? ' is-open' : ''}${customBlocked ? ' is-capped' : ''}`} onPointerMove={trackGlow}>
         <Search aria-hidden="true" className="ask-icon" size={22}/>
         <div className="ask-input-wrap">
-     <input
-            ref={inputRef}
-            className="ask-input"
-            type="search"
-            name="portfolio_query"
-            inputMode="search"
-            role="combobox"
-            aria-expanded={open && rows.length > 0}
-            aria-controls="ask-list"
-            aria-autocomplete="list"
-            aria-activedescendant={active >= 0 ? `ask-opt-${active}` : undefined}
-            aria-label="Ask my AI about Pavan and his work"
-            value={query}
-            maxLength={200}
-            autoComplete="off"
-            autoCorrect="off"
-            spellCheck="false"
-            enterKeyHint="search"
-            onChange={(event) => { setQuery(event.target.value); setOpen(true); setActive(-1); }}
-            onFocus={() => setOpen(true)}
-            onKeyDown={onKeyDown}
-          />
+<input
+  ref={inputRef}
+  className="ask-input"
+  type="search"
+  name="ask_ai_prompt"
+  id="ask-ai-prompt"
+  inputMode="search"
+  role="combobox"
+  aria-expanded={open && rows.length > 0}
+  aria-controls="ask-list"
+  aria-autocomplete="list"
+  aria-activedescendant={active >= 0 ? `ask-opt-${active}` : undefined}
+  aria-label="Ask my AI about Pavan and his work"
+  value={query}
+  maxLength={200}
+  autoComplete="new-password"
+  autoCorrect="off"
+  autoCapitalize="none"
+  spellCheck="false"
+  data-form-type="other"
+  data-lpignore="true"
+  enterKeyHint="search"
+  onChange={(event) => { setQuery(event.target.value); setOpen(true); setActive(-1); }}
+  onFocus={() => setOpen(true)}
+  onKeyDown={onKeyDown}
+/>
           {!query && (
             <span className="ask-ai-placeholder" aria-hidden="true">
               <span className="ai-voice">
