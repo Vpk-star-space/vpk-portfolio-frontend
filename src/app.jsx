@@ -2019,7 +2019,7 @@ export function ArticleView() {
 export function AdminDashboard() {
   const [typingRooms, setTypingRooms] = useState({});
   const [adminView, setAdminView] = useState('chats');
-  const [adminToken, setAdminToken] = useState(() => sessionStorage.getItem(ADMIN_TOKEN_KEY) || '');
+const [adminToken, setAdminToken] = useState(() => store.get(ADMIN_TOKEN_KEY, '') || '');
   const [loginError, setLoginError] = useState('');
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [googleReady, setGoogleReady] = useState(false);
@@ -2072,8 +2072,8 @@ export function AdminDashboard() {
         return;
       }
       if (!data.token) throw new Error('Missing admin session token');
-      sessionStorage.setItem(ADMIN_TOKEN_KEY, data.token);
-      setAdminToken(data.token);
+store.set(ADMIN_TOKEN_KEY, data.token);
+setAdminToken(data.token);
     } catch (error) {
       console.error('Google admin login failed:', error);
       setLoginError('Unable to reach server. Please check connection and try again.');
@@ -2094,12 +2094,12 @@ export function AdminDashboard() {
         timer = setTimeout(mountGoogleButton, 250);
         return;
       }
-      gsi.initialize({
-        client_id: GOOGLE_CLIENT_ID,
-        callback: handleGoogleCredential,
-        auto_select: false,
-        cancel_on_tap_outside: true
-      });
+    gsi.initialize({
+  client_id: GOOGLE_CLIENT_ID,
+  callback: handleGoogleCredential,
+  auto_select: true,
+  cancel_on_tap_outside: true
+});
       googleBtnRef.current.innerHTML = '';
       gsi.renderButton(googleBtnRef.current, {
         theme: 'filled_black',
@@ -2132,6 +2132,7 @@ export function AdminDashboard() {
     const onConnectError = (error) => {
       if (error.message === 'Invalid or expired credentials') {
         sessionStorage.removeItem(ADMIN_TOKEN_KEY);
+        store.remove(ADMIN_TOKEN_KEY);
         setAdminToken('');
         setLoginError('Your admin session expired. Please sign in with Google again.');
       } else {
@@ -2219,8 +2220,8 @@ export function AdminDashboard() {
 
   const handleAdminLogout = () => {
     window.google?.accounts?.id?.disableAutoSelect();
-    sessionStorage.removeItem(ADMIN_TOKEN_KEY);
-    sessionStorage.removeItem(ADMIN_CHATS_KEY);
+    store.remove(ADMIN_TOKEN_KEY);
+    store.remove(ADMIN_CHATS_KEY);
     setAdminToken('');
     setConversations({});
     setActiveRoom(null);

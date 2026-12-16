@@ -21,12 +21,6 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
-    },
-    {
-      "src": "/profile.png",
-      "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "maskable"
     }
   ],
   "shortcuts": [
@@ -35,6 +29,19 @@
       "short_name": "Chat",
       "description": "Open no-login private chat directly",
       "url": "/chat",
+      "icons": [
+        {
+          "src": "/profile.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Ask Subhams AI",
+      "short_name": "Ask AI",
+      "description": "Ask Subhams AI about Pavan and his products",
+      "url": "/#ask",
       "icons": [
         {
           "src": "/profile.png",
