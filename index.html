@@ -2,29 +2,37 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    
-    <!-- Content Security Policy for local and live Render connections -->
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' blob: https://subhamsnetworks.in https://vpk-portfolio-backend.onrender.com wss://vpk-portfolio-backend.onrender.com http://localhost:5001 ws://localhost:5001 https://generativelanguage.googleapis.com; img-src 'self' data: https: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com;">
 
-    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#f1edff" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#0c0920" media="(prefers-color-scheme: dark)" />
-    
-    <!-- 1. PRODUCT MANAGER SEO TITLES, KEYWORDS, & BRAND DESCRIPTION -->
+    <!-- Content Security Policy: Local LAN + Live Render + YouTube + Google Sign-In -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' ws: wss: blob: https://subhamsnetworks.in https://vpk-portfolio-backend.onrender.com wss://vpk-portfolio-backend.onrender.com http://localhost:5001 ws://localhost:5001 http://127.0.0.1:5001 ws://127.0.0.1:5001 https://generativelanguage.googleapis.com https://accounts.google.com https://oauth2.googleapis.com; img-src 'self' data: https: blob:; frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com https://accounts.google.com; child-src 'self' https://www.youtube.com https://www.youtube-nocookie.com https://accounts.google.com; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://accounts.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; font-src 'self' https://fonts.gstatic.com;">
+
+    <link rel="icon" type="image/png" href="/profile.png" />
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="apple-touch-icon" href="/profile.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
+    <meta name="theme-color" content="#f2efff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#090618" media="(prefers-color-scheme: dark)" />
+
+    <!-- 1. PRODUCT MANAGER SEO TITLES, KEYWORDS & BRAND DESCRIPTION -->
     <title>Venkata Pavan Kumar Amarthaluri | Product Manager | Subhams Networks</title>
     <meta name="description" content="Official Product Manager portfolio of Venkata Pavan Kumar Amarthaluri. Discovering real-world user problems and building 0-to-1 products: Subhams Secure Agent, PMMS, and Subhams Hub." />
     <meta name="keywords" content="Venkata Pavan Kumar Amarthaluri, Product Manager, Product Builder, Product Strategy, UX Psychology, Subhams Networks, Subhams Secure Agent, PMMS, Subhams Hub" />
     <meta name="author" content="Venkata Pavan Kumar Amarthaluri" />
-    
+
     <meta name="google-site-verification" content="OUPQ33AQcmty9J2Upps0lJ4OD15bs08i5ngVTjd3DJU" />
 
-    <!-- 2. PREMIUM TYPOGRAPHY (MATCHES NEW INDEX.CSS) -->
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=Figtree:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Noto+Sans+Telugu:wght@400;600&display=swap" rel="stylesheet">
+    <!-- 2. PREMIUM TYPOGRAPHY -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=Figtree:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Noto+Sans+Telugu:wght@400;600&display=swap" rel="stylesheet" />
 
-    <!-- 3. PRODUCT ECOSYSTEM SCHEMA FOR GOOGLE BOT (NO GITHUB / NO BACKEND LABELS) -->
+    <!-- 3. GOOGLE IDENTITY SERVICES (FOR STRICT GMAIL ADMIN SIGN-IN) -->
+    <script src="https://accounts.google.com/gsi/client" async defer></script>
+
+    <!-- 4. PRODUCT ECOSYSTEM SCHEMA FOR GOOGLE SEARCH -->
     <script type="application/ld+json">
     {
       "@context": "https://schema.org",
@@ -34,13 +42,12 @@
           "@id": "https://subhamsnetworks.in/#person",
           "name": "Venkata Pavan Kumar Amarthaluri",
           "jobTitle": "Product Manager",
-    
+          "image": "https://subhamsnetworks.in/profile.png",
           "url": "https://subhamsnetworks.in",
           "sameAs": [
             "https://www.linkedin.com/in/venkata-pavan-kumar-server",
-           
             "https://x.com/subhamsnetworks",
-            "https://youtube.com/@subhamsnetworks?si=zzI2p8uHbOFkW-3D"
+            "https://www.youtube.com/@subhamsnetworks"
           ],
           "knowsAbout": [
             "Product Management",
@@ -60,7 +67,7 @@
           "name": "Subhams Networks",
           "alternateName": "Subhams",
           "url": "https://subhamsnetworks.in",
-          "logo": "https://subhamsnetworks.in/vite.svg",
+          "logo": "https://subhamsnetworks.in/profile.png",
           "founder": {
             "@id": "https://subhamsnetworks.in/#person"
           },
@@ -80,14 +87,40 @@
           "publisher": {
             "@id": "https://subhamsnetworks.in/#organization"
           }
+        },
+        {
+          "@type": "ItemList",
+          "name": "Products built by Venkata Pavan Kumar Amarthaluri",
+          "itemListElement": [
+            {
+              "@type": "SoftwareApplication",
+              "position": 1,
+              "name": "Subhams Secure Agent",
+              "applicationCategory": "SecurityApplication",
+              "operatingSystem": "Web",
+              "url": "https://agent.subhamsnetworks.in/"
+            },
+            {
+              "@type": "SoftwareApplication",
+              "position": 2,
+              "name": "PMMS - Personal Money Management System",
+              "applicationCategory": "FinanceApplication",
+              "operatingSystem": "Web",
+              "url": "https://pmms.subhamsnetworks.in/"
+            },
+            {
+              "@type": "SoftwareApplication",
+              "position": 3,
+              "name": "Subhams Hub",
+              "applicationCategory": "BusinessApplication",
+              "operatingSystem": "Web",
+              "url": "https://hub.subhamsnetworks.in/"
+            }
+          ]
         }
       ]
     }
     </script>
-    
-    <style>
-      html { scroll-behavior: smooth; }
-    </style>
   </head>
   <body>
     <div id="root"></div>

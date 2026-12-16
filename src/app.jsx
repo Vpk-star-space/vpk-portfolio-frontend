@@ -1,16 +1,17 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { io } from 'socket.io-client';
+
 import { BrowserRouter, Routes, Route, Link, useParams, useNavigate } from 'react-router-dom';
 import { Helmet } from 'react-helmet-async';
 import {
   AlertTriangle, ArrowLeft, Check, ExternalLink, FileText, Heart, Layers, Lightbulb, LogOut,
   MessageCircle, Maximize2, Minimize2, Moon, Plus, Search, Send, ShieldCheck, Sparkles, Sun, Trash2, X
 } from 'lucide-react';
+import { ADMIN_ROUTE, BACKEND_URL, GOOGLE_CLIENT_ID, socket } from './config/api';
 import './index.css';
 import LegalPolicy from './pages/LegalPolicy';
 
 /* ==========================================================================
-   1. SITE CONTENT  (edit the words here, nothing else needs to change)
+1. SITE CONTENT  (edit the words here, nothing else needs to change)
    ========================================================================== */
 const SITE = {
   name: 'Venkata Pavan Kumar Amarthaluri',
@@ -21,7 +22,6 @@ const SITE = {
   availability: 'Open to Product Manager roles',
   url: 'https://subhamsnetworks.in',
   linkedin: 'https://www.linkedin.com/in/venkata-pavan-kumar-server',
-
   youtube: 'https://youtube.com/shorts/9GhIOfa2z4U'
 };
 
@@ -32,6 +32,12 @@ const PRODUCTS = [
     tone: 'ok',
     label: 'Live',
     url: 'https://agent.subhamsnetworks.in/',
+    demo: {
+      id: '9GhIOfa2z4U',
+      title: 'Subhams Networks Secure Print Demo',
+      duration: '1:24',
+      url: 'https://www.youtube.com/shorts/9GhIOfa2z4U'
+    },
     problem: 'Sensitive documents printed at local shops can be saved, leaked or misused.',
     features: [
       'Files delete automatically after printing, or after 10 minutes if untouched',
@@ -167,18 +173,8 @@ const PERSON_SCHEMA = {
 };
 
 /* ==========================================================================
-   2. SETTINGS, STORAGE AND SMALL HELPERS
+2. STORAGE AND SMALL HELPERS
    ========================================================================== */
-const getBackendUrl = () => {
-  const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-  if (isLocal) return 'http://localhost:5001';
-  return import.meta.env.VITE_BACKEND_URL || 'https://vpk-portfolio-backend.onrender.com';
-};
-
-const BACKEND_URL = getBackendUrl();
-// Connects only after a token is ready (see the effects below)
-const socket = io(BACKEND_URL, { autoConnect: false });
-
 const VISITOR_SESSION_KEY = 'vpk_visitor_session';
 const CHAT_KEY = 'vpk_chat_history';
 const STRIKE_KEY = 'vpk_spam_strikes';
@@ -206,6 +202,15 @@ const readJson = (key, fallback) => {
     const parsed = JSON.parse(store.get(key, 'null'));
     return parsed ?? fallback;
   } catch { return fallback; }
+};
+
+const readAdminSessionChats = () => {
+  try {
+    const parsed = JSON.parse(sessionStorage.getItem(ADMIN_CHATS_KEY) || 'null');
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
 };
 
 let visitorSessionRequest;
@@ -271,7 +276,6 @@ const makeExcerpt = (article) => {
   return raw.replace(/```[\s\S]*?```/g, ' ').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[#*`>_~]/g, '').replace(/\s+/g, ' ').trim().slice(0, 170);
 };
 
-// Moves the soft light on glass panels to follow the pointer
 const trackGlow = (event) => {
   const el = event.currentTarget;
   const rect = el.getBoundingClientRect();
@@ -280,8 +284,7 @@ const trackGlow = (event) => {
 };
 
 /* ==========================================================================
-   3. MARKDOWN (used by AI answers and articles). Links are checked so that
-   javascript: links can never run.
+3. MARKDOWN (used by AI answers and articles)
    ========================================================================== */
 const safeHref = (url) => (/^(https?:\/\/|mailto:|\/|#)/i.test(url) ? url : '#');
 
@@ -357,51 +360,74 @@ function MarkdownView({ text, compact = false }) {
 }
 
 /* ==========================================================================
-   4. SUBHAMS SHIELD: checks a chat message before it is sent.
-   It no longer blocks normal text such as numbers (10000) or phrases such as
-   "a bit chilly", so real visitors are not treated like spammers.
+4. SUBHAMS SHIELD (Client pre-check: accurate, zero false positives)
    ========================================================================== */
+const CLIENT_PHONETIC_ABUSE = new Set([
+  'puka', 'puk', 'poka', 'puko', 'puku',
+  'edava', 'vedava', 'yedava', 'lanja', 'lanjodaka', 'eripuka', 'eripoka',
+  'dengu', 'denga', 'dengi', 'boku', 'howla', 'munda', 'kukka', 'kuka',
+  'kojja', 'koja', 'sulli', 'gudda', 'modda', 'madda', 'nakodaka',
+  'fuk', 'fck', 'bich', 'shit', 'asole', 'bastard'
+]);
+
 const ABUSIVE_PATTERNS = [
-  /\bf+u+c+k+/i,
-  /\bb+i+t+c+h+/i,
+  /f+u+c+k+/i,
+  /b+i+t+c+h+/i,
   /\bs+h+i+t+\b/i,
-  /\ba+s+s+h+o+l+e+/i,
-  /\bb+a+s+t+a+r+d+/i,
-  /\b(ugly|trash|useless|idiot|stupid|fool|dummy)\b/i
+  /a+s+s+h+o+l+e+/i,
+  /b+a+s+t+a+r+d+/i,
+  /\bl+a+n+j+a+\b/i,
+  /\be+r+r*i+p+[ou]+k+[a-z]*\b/i,
+  /\bm+[oa]+d+d+a+\b/i,
+  /\bd+h*e+n+g+[a-z]*\b/i,
+  /\bv+e+d+h*a+v+a+\b/i,
+  /\by+e+d+h*a+v+a+\b/i,
+  /\be+d+h+a+v+a+\b/i,
+  /(లంజ|పూక|మొడ్డ|మడ్డ|దెంగ|గుద్ద|సుల్లి|కొజ్జ|వెధవ|ఎధవ|బోకు|కుక్క)/,
+  /\b(idiot|stupid|fool|loser|useless|trash)\b/i
 ];
 
 const scanClientMessage = (text) => {
-  const trimmed = (text || '').trim();
-  if (!trimmed) return { safe: false, error: 'Message cannot be empty.' };
+  const trimmed = (text || '').replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
+  if (!trimmed) return { safe: false, severity: 'warn', error: 'Message cannot be empty.' };
 
-  const repeat = trimmed.match(/([a-z])\1{3,}/i);
+  const repeat = trimmed.match(/([a-zA-Z\u0C00-\u0C7F])\1{5,}/);
   if (repeat) {
-    return { safe: false, error: `Subhams Shield: the repeated letters \u201C${repeat[0]}\u201D look like spam. Please rewrite your message.` };
+    return { safe: false, severity: 'warn', error: `Please shorten repeated letters \u201C${repeat[0]}\u201D before sending.` };
   }
 
   if (/<[^>]*>|javascript:|drop\s+table|select\s+\*\s+from/i.test(trimmed)) {
-    return { safe: false, error: 'Subhams Shield: code or scripts cannot be sent in this chat.' };
+    return { safe: false, severity: 'abuse', error: 'Subhams Shield: code or scripts cannot be sent in this chat.' };
   }
 
-  // Words typed with separators ("f.u.c.k", "u g l y") are joined before checking
-  const spaced = (trimmed.match(/\b(?:[a-z][\s._*-]+){2,}[a-z]\b/gi) || []).map(chunk => chunk.replace(/[\s._*-]+/g, ''));
-  const hasAbuse = [trimmed, ...spaced].some(candidate => ABUSIVE_PATTERNS.some(pattern => pattern.test(candidate)));
-  if (hasAbuse) {
-    return { safe: false, error: 'Subhams Shield: abusive or offensive language is blocked. Please rewrite your message.' };
+  const normalized = trimmed.toLowerCase()
+    .replace(/[@4]/g, 'a').replace(/[3]/g, 'e').replace(/[1!]/g, 'i')
+    .replace(/[0]/g, 'o').replace(/[$5]/g, 's');
+
+  const spaced = (normalized.match(/(?:^|\s)(?:[a-z][\s._*\-~]+){2,}[a-z](?=$|\s)/g) || [])
+    .map(chunk => chunk.replace(/[^a-z]/g, ''));
+  const tokens = [...normalized.split(/[\s,.;:!?/\\()[\]{}"']+/).filter(Boolean), ...spaced];
+
+  const phoneticHit = tokens.some(t => CLIENT_PHONETIC_ABUSE.has(
+    t.replace(/[^a-z]/g, '').replace(/(.)\1+/g, '$1').replace(/h/g, '')
+  ));
+  const patternHit = [trimmed, normalized, ...spaced].some(c => ABUSIVE_PATTERNS.some(p => p.test(c)));
+
+  if (phoneticHit || patternHit) {
+    return { safe: false, severity: 'abuse', error: 'Subhams Shield: abusive or offensive language (English/Telugu) is blocked. Please keep messages respectful.' };
   }
   return { safe: true, text: trimmed };
 };
-
 const BAN_TEXT = 'Subhams Networks Privacy Policy: the words you typed are blocked. Please send a valid message about business, job opportunities or genuine questions.';
 
 const loadStrikes = () => {
   const saved = readJson(STRIKE_KEY, null);
   if (saved && typeof saved === 'object' && Date.now() - saved.at < DAY_MS) return saved.count || 0;
-  return 0; // strikes reset after 24 hours
+  return 0;
 };
 
 /* ==========================================================================
-   5. THEME
+5. THEME
    ========================================================================== */
 const ThemeContext = createContext({ dark: false, toggle: () => {} });
 const useTheme = () => useContext(ThemeContext);
@@ -427,7 +453,7 @@ function ThemeToggle() {
   const { dark, toggle } = useTheme();
   return (
     <button type="button" className="icon-btn" onClick={toggle} aria-label={dark ? 'Switch to light theme' : 'Switch to dark theme'}>
-      {dark ? <Sun size={18} /> : <Moon size={18} />}
+      {dark ? <Sun size={18}/> : <Moon size={18}/>}
     </button>
   );
 }
@@ -437,9 +463,8 @@ function Backdrop() {
 }
 
 /* ==========================================================================
-   6. SMALL HOOKS
+6. SMALL HOOKS
    ========================================================================== */
-// Loads the articles. Until the server answers, the site shows a "waking up" message.
 function useArticles() {
   const [articles, setArticles] = useState([]);
   const [ready, setReady] = useState(false);
@@ -455,7 +480,7 @@ function useArticles() {
           if (alive) { setArticles(Array.isArray(data) ? data : []); setReady(true); }
           return;
         }
-      } catch { /* server is still starting, try again */ }
+      } catch { /* server is still waking up, retry */ }
       if (alive) timer = setTimeout(load, 5000);
     };
     load();
@@ -480,7 +505,7 @@ function useActiveSection(ids) {
 }
 
 /* ==========================================================================
-   7. HOME PAGE
+7. HOME PAGE & PROGRESSIVE AI ADVOCATE
    ========================================================================== */
 function Navigation() {
   const active = useActiveSection(NAV_IDS);
@@ -490,20 +515,20 @@ function Navigation() {
         <div className="topbar-inner glass">
           <a href="#ask" className="brand" aria-label="Back to top">
             <span className="brand-mark" aria-hidden="true">PV</span>
-            <span className="brand-name">{SITE.short}</span>
+            <span className="brand-name">Subhams</span>
           </a>
           <nav className="nav-links" aria-label="Sections">
             {NAV.map(item => (
               <a key={item.id} href={`#${item.id}`} className="nav-link" aria-current={active === item.id ? 'true' : undefined}>{item.label}</a>
             ))}
           </nav>
-          <ThemeToggle />
+          <ThemeToggle/>
         </div>
       </header>
       <nav className="tabbar glass" aria-label="Sections">
         {NAV.map(({ id, label, icon: Icon }) => (
           <a key={id} href={`#${id}`} className="tab" aria-current={active === id ? 'true' : undefined}>
-            <Icon size={20} aria-hidden="true" />
+            <Icon aria-hidden="true" size={20}/>
             <span>{label}</span>
           </a>
         ))}
@@ -511,6 +536,77 @@ function Navigation() {
     </>
   );
 }
+
+const AI_QUOTA_KEY = 'vpk_ai_wave_quota_v3';
+const AI_COOLDOWN_SEC = 4;
+const CLIENT_WAVES = [
+  { tokens: 3, nextWaitMs: 3 * 60 * 1000 },
+  { tokens: 2, nextWaitMs: 3 * 60 * 1000 },
+  { tokens: 1, nextWaitMs: 6 * 60 * 60 * 1000 },
+  { tokens: 2, nextWaitMs: 0 }
+];
+
+const normalizePrompt = (text) => (text || '')
+  .toLowerCase()
+  .replace(/[?!.,'"\u201C\u201D\u2018\u2019]+/g, '')
+  .replace(/\s+/g, ' ')
+  .trim();
+
+const INSTANT_SUGGESTIONS = new Set([
+  ...SUGGESTIONS.map(normalizePrompt),
+  ...ROTATING.map(normalizePrompt),
+  'pmms', 'secure agent', 'subhams secure agent', 'subhams hub',
+  'why is it named subhams', 'what is subhams', 'why subhams',
+  'why is it called subhams', 'what is subhams networks'
+]);
+
+const createClientQuota = (now) => ({
+  wave: 1,
+  tokensLeft: 3,
+  waveSize: 3,
+  nextWaveTokens: 2,
+  nextRefillAt: 0,
+  suggestOnly: false,
+  used: 0,
+  limit: 8,
+  resetAt: now + DAY_MS
+});
+
+const readAiQuota = () => {
+  const now = Date.now();
+  const saved = readJson(AI_QUOTA_KEY, null);
+  if (!saved || !saved.resetAt || saved.resetAt <= now || typeof saved.tokensLeft !== 'number') {
+    return createClientQuota(now);
+  }
+  if (!saved.suggestOnly && saved.tokensLeft === 0 && saved.nextRefillAt > 0 && now >= saved.nextRefillAt) {
+    const nextIdx = saved.wave;
+    const updated = nextIdx < CLIENT_WAVES.length
+      ? {
+          ...saved,
+          wave: nextIdx + 1,
+          tokensLeft: CLIENT_WAVES[nextIdx].tokens,
+          waveSize: CLIENT_WAVES[nextIdx].tokens,
+          nextWaveTokens: CLIENT_WAVES[nextIdx + 1]?.tokens || 0,
+          nextRefillAt: 0
+        }
+      : { ...saved, suggestOnly: true, nextRefillAt: saved.resetAt };
+    store.set(AI_QUOTA_KEY, JSON.stringify(updated));
+    return updated;
+  }
+  return saved;
+};
+
+const formatCountdown = (targetMs) => {
+  if (!targetMs) return '';
+  const diffSec = Math.max(0, Math.ceil((targetMs - Date.now()) / 1000));
+  if (diffSec < 60) return `${diffSec}s`;
+  const mins = Math.floor(diffSec / 60);
+  const secs = diffSec % 60;
+  if (mins < 60) return `${mins}m ${secs}s`;
+  const hrs = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  return `${hrs}h ${remMins}m`;
+};
 
 function AskBox({ ready }) {
   const [query, setQuery] = useState('');
@@ -521,6 +617,9 @@ function AskBox({ ready }) {
   const [asked, setAsked] = useState([]);
   const [notice, setNotice] = useState('');
   const [tick, setTick] = useState(0);
+  const [cooldown, setCooldown] = useState(0);
+  const [aiQuota, setAiQuota] = useState(() => readAiQuota());
+  const [, setClockTick] = useState(0);
   const boxRef = useRef(null);
   const inputRef = useRef(null);
   const slotRef = useRef(null);
@@ -530,6 +629,21 @@ function AskBox({ ready }) {
     const id = setInterval(() => setTick(value => value + 1), 3200);
     return () => clearInterval(id);
   }, []);
+
+  useEffect(() => {
+    if (cooldown <= 0) return undefined;
+    const id = setTimeout(() => setCooldown(c => Math.max(0, c - 1)), 1000);
+    return () => clearTimeout(id);
+  }, [cooldown]);
+
+  useEffect(() => {
+    if (!aiQuota.nextRefillAt) return undefined;
+    const id = setInterval(() => {
+      setAiQuota(readAiQuota());
+      setClockTick(t => t + 1);
+    }, 1000);
+    return () => clearInterval(id);
+  }, [aiQuota.nextRefillAt]);
 
   useEffect(() => {
     const onPointerDown = (event) => { if (boxRef.current && !boxRef.current.contains(event.target)) setOpen(false); };
@@ -542,13 +656,25 @@ function AskBox({ ready }) {
   }, [answer, loading]);
 
   const typed = query.trim().toLowerCase();
+  const remainingTokens = aiQuota.tokensLeft;
+  const waitingRefill = !aiQuota.suggestOnly && remainingTokens === 0 && aiQuota.nextRefillAt > Date.now();
+  const customBlocked = aiQuota.suggestOnly || waitingRefill;
+
   const rows = useMemo(() => {
     const words = typed.split(/\s+/).filter(Boolean);
     const matches = (words.length ? SUGGESTIONS.filter(s => words.every(w => s.toLowerCase().includes(w))) : SUGGESTIONS).slice(0, 6);
     const list = matches.map(q => ({ q, custom: false }));
-    if (typed && !SUGGESTIONS.some(s => s.toLowerCase() === typed)) list.push({ q: query.trim(), custom: true });
+    if (typed && !customBlocked && !SUGGESTIONS.some(s => s.toLowerCase() === typed)) {
+      list.push({ q: query.trim(), custom: true });
+    }
     return list;
-  }, [typed, query]);
+  }, [typed, query, customBlocked]);
+
+  const syncQuota = useCallback((quotaFromServer) => {
+    if (!quotaFromServer || typeof quotaFromServer.tokensLeft !== 'number') return;
+    store.set(AI_QUOTA_KEY, JSON.stringify(quotaFromServer));
+    setAiQuota(quotaFromServer);
+  }, []);
 
   const ask = useCallback(async (question) => {
     const q = question.trim();
@@ -559,17 +685,49 @@ function AskBox({ ready }) {
     if (inputRef.current) inputRef.current.blur();
 
     if (!ready) {
-      setNotice('The server is waking up. The first visit can take up to a minute. Please ask again in a moment.');
+      setNotice('Subhams server is waking up. First visit can take up to a minute.');
       return;
     }
-    setNotice('');
 
-    const key = q.toLowerCase();
+    if (socket.connected) socket.emit('log_event', { type: 'search' });
+
+    const key = normalizePrompt(q);
+    const isInstantChoice = INSTANT_SUGGESTIONS.has(key) || cache.current.has(key);
+
     if (cache.current.has(key)) {
-      setAnswer({ q, text: cache.current.get(key) });
+      setNotice('');
+      setAnswer({ q, text: cache.current.get(key), source: 'instant' });
+      setAsked(prev => (prev.includes(q) ? prev : [...prev, q]));
       return;
     }
 
+    const freshQuota = readAiQuota();
+    setAiQuota(freshQuota);
+    const isRefillWait = !freshQuota.suggestOnly && freshQuota.tokensLeft === 0 && freshQuota.nextRefillAt > Date.now();
+
+    if (!isInstantChoice && (freshQuota.suggestOnly || isRefillWait)) {
+      const waitText = formatCountdown(freshQuota.nextRefillAt);
+      setNotice(
+        freshQuota.suggestOnly
+          ? 'Suggest-Only Mode is active to prevent AI over-drain. Tap any Instant summary below.'
+          : `Refilling +${freshQuota.nextWaveTokens} token(s) in ${waitText}. Instant summaries stay open.`
+      );
+      setAnswer({
+        q,
+        source: 'guard',
+        text: freshQuota.suggestOnly
+          ? '### Suggest-Only Mode Active\nCustom AI generation is **intentionally paused by Pavan to prevent API over-drain**.\n\n- **Still open for you:** Tap any **Instant summary** below.\n- **Want a direct reply?** Open the **Subhams Direct Chat** app.'
+          : `### Token Refill Cooldown\nYour current AI wave is complete. **+${freshQuota.nextWaveTokens} more token(s)** unlock automatically in **${waitText}**.\n\nWhile waiting, all **Instant summaries** below stay open with zero wait.`
+      });
+      return;
+    }
+
+    if (!isInstantChoice && cooldown > 0) {
+      setNotice(`Subhams AI cooldown: wait ${cooldown}s before the next custom search.`);
+      return;
+    }
+
+    setNotice('');
     setLoading(true);
     setAnswer(null);
     try {
@@ -579,22 +737,31 @@ function AskBox({ ready }) {
         body: JSON.stringify({ prompt: q })
       });
       const data = await res.json().catch(() => ({}));
+
+      if (data.quota) syncQuota(data.quota);
+
       if (res.ok && data.response) {
         cache.current.set(key, data.response);
-        setAnswer({ q, text: data.response });
+        setAnswer({ q, text: data.response, source: data.instant || data.cached ? 'instant' : 'live' });
         setAsked(prev => (prev.includes(q) ? prev : [...prev, q]));
+        if (!data.instant && !data.cached) setCooldown(AI_COOLDOWN_SEC);
       } else {
-        setAnswer({ q, text: data.response || '### The AI could not answer\nPlease try again in a moment.' });
+        if (data.cooldown) setCooldown(AI_COOLDOWN_SEC);
+        setAnswer({
+          q,
+          source: data.limitReached || data.refillWait ? 'guard' : 'live',
+          text: data.response || '### The AI could not answer\nPlease try again in a moment.'
+        });
       }
     } catch {
-      setAnswer({ q, text: '### Connection lost\nThe server could not be reached. Please check your internet and try again.' });
+      setAnswer({ q, source: 'guard', text: '### Connection lost\nThe server could not be reached. Please check your internet and try again.' });
     } finally {
       setLoading(false);
     }
-  }, [loading, ready]);
+  }, [loading, ready, cooldown, syncQuota]);
 
   const onKeyDown = (event) => {
-    if (event.nativeEvent.isComposing) return; // keeps Telugu typing working
+    if (event.nativeEvent.isComposing) return;
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       setOpen(true);
@@ -611,40 +778,70 @@ function AskBox({ ready }) {
     }
   };
 
-  const placeholder = `Ask anything, like \u201C${ROTATING[tick % ROTATING.length]}\u201D`;
-  const related = SUGGESTIONS.filter(s => (!answer || s !== answer.q) && !asked.includes(s)).slice(0, 3);
+  const currentText = ROTATING[tick % ROTATING.length];
+  const related = SUGGESTIONS.filter(s => (!answer || s !== answer.q) && !asked.includes(s)).slice(0, 4);
+  const typedIsInstant = INSTANT_SUGGESTIONS.has(normalizePrompt(query)) || cache.current.has(normalizePrompt(query));
+  const askDisabled = !query.trim() || loading || (!typedIsInstant && (customBlocked || cooldown > 0));
+  const waveSize = Math.max(1, aiQuota.waveSize || 3);
+  const aiPercent = cooldown > 0
+    ? ((AI_COOLDOWN_SEC - cooldown) / AI_COOLDOWN_SEC) * 100
+    : (remainingTokens / waveSize) * 100;
 
   return (
     <div className="ask" ref={boxRef}>
-      <div className={`ask-field glow${open ? ' is-open' : ''}`} onPointerMove={trackGlow}>
-        <Search size={22} className="ask-icon" aria-hidden="true" />
-        <input
-          ref={inputRef}
-          className="ask-input"
-          type="text"
-          role="combobox"
-          aria-expanded={open && rows.length > 0}
-          aria-controls="ask-list"
-          aria-autocomplete="list"
-          aria-activedescendant={active >= 0 ? `ask-opt-${active}` : undefined}
-          aria-label="Ask my AI about Pavan and his work"
-          placeholder={placeholder}
-          value={query}
-          maxLength={200}
-          autoComplete="off"
-          enterKeyHint="search"
-          onChange={(event) => { setQuery(event.target.value); setOpen(true); setActive(-1); }}
-          onFocus={() => setOpen(true)}
-          onKeyDown={onKeyDown}
-        />
+      <p className="ask-top-label">
+        <Sparkles aria-hidden="true" size={15}/>
+        <span>Ask anything about my products &amp; work</span>
+      </p>
+
+      <div className={`ask-field glow${open ? ' is-open' : ''}${customBlocked ? ' is-capped' : ''}`} onPointerMove={trackGlow}>
+        <Search aria-hidden="true" className="ask-icon" size={22}/>
+        <div className="ask-input-wrap">
+     <input
+            ref={inputRef}
+            className="ask-input"
+            type="search"
+            name="portfolio_query"
+            inputMode="search"
+            role="combobox"
+            aria-expanded={open && rows.length > 0}
+            aria-controls="ask-list"
+            aria-autocomplete="list"
+            aria-activedescendant={active >= 0 ? `ask-opt-${active}` : undefined}
+            aria-label="Ask my AI about Pavan and his work"
+            value={query}
+            maxLength={200}
+            autoComplete="off"
+            autoCorrect="off"
+            spellCheck="false"
+            enterKeyHint="search"
+            onChange={(event) => { setQuery(event.target.value); setOpen(true); setActive(-1); }}
+            onFocus={() => setOpen(true)}
+            onKeyDown={onKeyDown}
+          />
+          {!query && (
+            <span className="ask-ai-placeholder" aria-hidden="true">
+              <span className="ai-voice">
+                <i /><i /><i /><i />
+              </span>
+              <span key={tick} className="ask-ai-word">
+                {aiQuota.suggestOnly
+                  ? 'Suggest-Only \u00B7 Tap below'
+                  : waitingRefill
+                    ? `Refilling in ${formatCountdown(aiQuota.nextRefillAt)}`
+                    : currentText}
+              </span>
+            </span>
+          )}
+        </div>
         {query && (
           <button type="button" className="ask-clear" aria-label="Clear question" onClick={() => { setQuery(''); setActive(-1); if (inputRef.current) inputRef.current.focus(); }}>
-            <X size={18} />
+            <X size={18}/>
           </button>
         )}
-        <button type="button" className="ask-go" onClick={() => ask(query)} disabled={!query.trim() || loading}>
-          <Sparkles size={18} aria-hidden="true" />
-          <span>Ask</span>
+        <button type="button" className="ask-go" onClick={() => ask(query)} disabled={askDisabled}>
+          <Sparkles aria-hidden="true" size={18}/>
+          <span>{cooldown > 0 && !typedIsInstant ? `${cooldown}s` : customBlocked && !typedIsInstant ? 'Wait' : 'Ask'}</span>
         </button>
       </div>
 
@@ -660,43 +857,98 @@ function AskBox({ ready }) {
               onMouseDown={(event) => { event.preventDefault(); ask(row.q); }}
               onMouseEnter={() => setActive(i)}
             >
-              <Search size={16} aria-hidden="true" />
+              <Search aria-hidden="true" size={16}/>
               <span>{row.custom ? `Ask \u201C${row.q}\u201D` : row.q}</span>
+              {!row.custom && <em className="ask-row-tag">Instant</em>}
             </li>
           ))}
         </ul>
       )}
 
-      <div className="ask-chips">
-        {SUGGESTIONS.slice(0, 4).map(s => (
-          <button key={s} type="button" className="chip" onClick={() => ask(s)}>{s}</button>
-        ))}
-      </div>
+      {customBlocked ? (
+        <div className={`ai-guard-box${aiQuota.suggestOnly ? ' is-suggest-only' : ''}`} role="status">
+          <div className="ai-guard-head">
+            <ShieldCheck aria-hidden="true" size={16}/>
+            <strong>{aiQuota.suggestOnly ? 'Suggest-Only Mode Active' : `Wave ${aiQuota.wave} Complete`}</strong>
+            <span className="ai-guard-badge">
+              {aiQuota.suggestOnly
+                ? `Resets in ${formatCountdown(aiQuota.resetAt)}`
+                : `+${aiQuota.nextWaveTokens} token${aiQuota.nextWaveTokens > 1 ? 's' : ''} in ${formatCountdown(aiQuota.nextRefillAt)}`}
+            </span>
+          </div>
+          <p className="ai-guard-text">
+            {aiQuota.suggestOnly
+              ? 'Custom AI is intentionally paused to prevent over-drain. All Instant summaries below stay open, or '
+              : 'Smart anti-drain pacing unlocks more custom tokens automatically. While waiting, tap any Instant summary below or '}
+            <Link className="ai-guard-link" to="/chat">open Subhams Direct Chat</Link>.
+          </p>
+        </div>
+      ) : (
+        <div className={`ai-status-bar${!ready || cooldown > 0 ? ' is-warn' : ''}`} role="status">
+          <div className="ai-status-row">
+            <span className={`dot ${!ready || cooldown > 0 ? 'wait' : 'live'}`} aria-hidden="true" />
+            <span className="ai-status-text">
+              {notice
+                ? notice
+                : !ready
+                  ? 'Subhams Server waking up\u2026'
+                  : cooldown > 0
+                    ? `Subhams AI cooldown \u00B7 ready in ${cooldown}s`
+                    : `Subhams AI \u00B7 ${remainingTokens}/${waveSize} wave tokens`}
+            </span>
+            {ready && cooldown === 0 && (
+              <span className="token-dots" aria-hidden="true">
+                {Array.from({ length: waveSize }).map((_, idx) => (
+                  <i key={idx} className={idx < remainingTokens ? 'is-on' : ''} />
+                ))}
+              </span>
+            )}
+          </div>
+          <div className="limit-track" aria-hidden="true">
+            <span
+              className={`limit-fill${cooldown > 0 ? ' is-cool' : ''}`}
+              style={{ width: `${Math.max(8, aiPercent)}%` }}
+            />
+          </div>
+        </div>
+      )}
 
-      <p className={`ask-note${ready ? '' : ' waiting'}`} role="status">
-        <span className={`dot ${ready ? 'live' : 'wait'}`} aria-hidden="true" />
-        {notice || (ready ? 'Answers come from my AI agent, powered by Gemini.' : 'Waking up the server. The first visit can take up to a minute.')}
-      </p>
+      <div className="ask-chips-wrap">
+        <p className="ask-chips-label">
+          {customBlocked ? 'Instant summaries \u00B7 Always open' : 'Most searched \u00B7 Instant answers'}
+        </p>
+        <div className="ask-chips">
+          {(customBlocked ? SUGGESTIONS.slice(0, 6) : SUGGESTIONS.slice(0, 4)).map(s => (
+            <button key={s} type="button" className="chip" onClick={() => ask(s)}>{s}</button>
+          ))}
+        </div>
+      </div>
 
       <div ref={slotRef} className="answer-slot" aria-live="polite">
         {loading && (
           <div className="answer glass" aria-busy="true">
-            <div className="answer-head"><Sparkles size={16} aria-hidden="true" /><span>Thinking about your question</span></div>
+            <div className="answer-head"><Sparkles aria-hidden="true" size={16}/><span>Thinking about your question</span></div>
             <div className="skeleton"><i /><i /><i /></div>
           </div>
         )}
         {answer && !loading && (
           <div className="answer glass glow" onPointerMove={trackGlow}>
             <div className="answer-head">
-              <Sparkles size={16} aria-hidden="true" />
-              <span>Answer from my AI agent</span>
-              <button type="button" className="ask-clear" aria-label="Close answer" onClick={() => setAnswer(null)}><X size={18} /></button>
+              <Sparkles aria-hidden="true" size={16}/>
+              <span>
+                {answer.source === 'instant'
+                  ? 'Instant Smart Summary \u00B7 Zero AI tokens used'
+                  : answer.source === 'guard'
+                    ? 'Subhams Anti-Drain Guard'
+                    : 'Live Answer from Subhams AI'}
+              </span>
+              <button type="button" className="ask-clear" aria-label="Close answer" onClick={() => setAnswer(null)}><X size={18}/></button>
             </div>
             <h2 className="answer-q">{answer.q}</h2>
-            <MarkdownView text={answer.text} compact />
+            <MarkdownView compact text={answer.text}/>
             {related.length > 0 && (
               <div className="related">
-                <p className="related-title">People also ask</p>
+                <p className="related-title">People also ask (Instant summaries)</p>
                 <div className="related-list">
                   {related.map(s => <button key={s} type="button" className="chip" onClick={() => ask(s)}>{s}</button>)}
                 </div>
@@ -713,29 +965,38 @@ function Hero({ ready }) {
   return (
     <section id="ask" className="hero">
       <div className="hero-top">
-        <img className="avatar" src="/profile.png" alt={SITE.name} width="64" height="64" />
-        <div>
-          <p className="hero-name">{SITE.name}</p>
-          <p className="hero-meta"><span className="dot live" aria-hidden="true" />{SITE.availability}</p>
+        <div className="hero-id">
+          <img className="avatar" src="/profile.png" alt={SITE.name} width="64" height="64" />
+          <div>
+            <p className="hero-name">{SITE.name}</p>
+            <p className="hero-meta"><span className="dot live" aria-hidden="true" />{SITE.availability}</p>
+          </div>
+        </div>
+        <div className="hero-theme">
+          <ThemeToggle/>
         </div>
       </div>
       <h1 className="hero-title">{SITE.headline}</h1>
       <p className="hero-intro">{SITE.intro}</p>
-      <AskBox ready={ready} />
+      <AskBox ready={ready}/>
     </section>
   );
 }
 
-function SectionHead({ title, sub }) {
+function SectionHead({ id, title, sub }) {
   return (
     <div className="section-head">
-      <h2 className="section-title">{title}</h2>
+      <h2 id={id} className="section-title">{title}</h2>
       {sub && <p className="section-sub">{sub}</p>}
     </div>
   );
 }
 
 function ProductCard({ product }) {
+  const embedSrc = product.demo
+    ? `https://www.youtube.com/embed/${product.demo.id}?autoplay=1&mute=1&loop=1&playlist=${product.demo.id}&playsinline=1&rel=0&controls=1`
+    : '';
+
   return (
     <article className="product glass glow" onPointerMove={trackGlow} data-product={product.id}>
       <div className="product-top">
@@ -744,15 +1005,30 @@ function ProductCard({ product }) {
       <h3 className="product-name">{product.name}</h3>
       {product.full && <p className="product-full">{product.full}</p>}
       <p className="product-problem">{product.problem}</p>
+
+      {product.demo && (
+        <div className="demo-inline">
+          <iframe
+            src={embedSrc}
+            title={product.demo.title}
+            loading="lazy"
+            referrerPolicy="strict-origin-when-cross-origin"
+            allow="autoplay; accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+            allowFullScreen
+          />
+          <span className="demo-badge">Auto-playing muted &middot; Tap video for sound</span>
+        </div>
+      )}
+
       <ul className="feature-list">
         {product.features.map(feature => (
-          <li key={feature}><Check size={16} aria-hidden="true" /><span>{feature}</span></li>
+          <li key={feature}><Check aria-hidden="true" size={16} /><span>{feature}</span></li>
         ))}
       </ul>
       {product.note && <p className="product-note">{product.note}</p>}
       <a className="product-link" href={product.url} target="_blank" rel="noopener noreferrer">
         Open {product.name}
-        <ExternalLink size={16} aria-hidden="true" />
+        <ExternalLink aria-hidden="true" size={16} />
       </a>
     </article>
   );
@@ -805,7 +1081,7 @@ function ProblemBoard() {
         {linked && (
           <a className="product-link" href={linked.url} target="_blank" rel="noopener noreferrer">
             {active.link.text}
-            <ExternalLink size={16} aria-hidden="true" />
+            <ExternalLink aria-hidden="true" size={16}/>
           </a>
         )}
       </div>
@@ -827,6 +1103,40 @@ function HowIWork() {
   );
 }
 
+function BuiltInHighlights() {
+  return (
+    <div className="built-in">
+      <div className="built-in-head">
+        <span className="status ok">Live on this portfolio</span>
+        <p>Two interactive systems engineered directly into this site to show how I design cost control, privacy, and abuse prevention:</p>
+      </div>
+      <div className="built-in-grid">
+        <a href="#ask" className="built-card glass glow" onPointerMove={trackGlow}>
+          <div className="built-card-top">
+            <Sparkles aria-hidden="true" size={18}/>
+            <strong>Subhams AI Product Advocate</strong>
+            <span className="built-go">Try AI &rarr;</span>
+          </div>
+          <p>
+            Multi-model Gemini fallback with <strong>progressive wave tokens (3 &rarr; 2 &rarr; 1 &rarr; Suggest-Only)</strong>, live refill timer, and zero-token instant summaries in English &amp; Telugu.
+          </p>
+        </a>
+
+        <Link className="built-card glass glow" onPointerMove={trackGlow} to="/chat">
+          <div className="built-card-top">
+            <MessageCircle aria-hidden="true" size={18}/>
+            <strong>Subhams Direct Chat App</strong>
+            <span className="built-go">Open App &rarr;</span>
+          </div>
+          <p>
+            No-login, privacy-first WhatsApp-style messenger with <strong>English/Telugu Subhams Shield</strong>, 3-message anti-spam gate, two-way typing animation, and instant full-screen app mode.
+          </p>
+        </Link>
+      </div>
+    </div>
+  );
+}
+
 function ArticleList({ articles, ready }) {
   if (!ready) {
     return (
@@ -839,18 +1149,22 @@ function ArticleList({ articles, ready }) {
 
   return (
     <div className="article-list">
-      {articles.map(article => (
-        <Link key={article._id || article.slug} to={`/article/${article.slug}`} className="article-card glass glow" onPointerMove={trackGlow}>
-          <span className="article-meta">{formatDate(article.createdAt)}</span>
-          <h3 className="article-title">{article.title}</h3>
-          <p className="article-excerpt">{makeExcerpt(article)}</p>
-          <div className="article-stats">
-            <span><Heart size={15} aria-hidden="true" /> {article.likes || 0}</span>
-            <span><MessageCircle size={15} aria-hidden="true" /> {article.commentCount ?? article.comments?.length ?? 0}</span>
-            <span className="article-read">Read article</span>
-          </div>
-        </Link>
-      ))}
+      {articles.map(article => {
+        const itemKey = article._id || article.slug;
+        const itemUrl = `/article/${article.slug}`;
+        return (
+          <Link className="article-card glass glow" key={itemKey} onPointerMove={trackGlow} to={itemUrl}>
+            <span className="article-meta">{formatDate(article.createdAt)}</span>
+            <h3 className="article-title">{article.title}</h3>
+            <p className="article-excerpt">{makeExcerpt(article)}</p>
+            <div className="article-stats">
+              <span><Heart aria-hidden="true" size={15}/> {article.likes || 0}</span>
+              <span><MessageCircle aria-hidden="true" size={15}/> {article.commentCount ?? article.comments?.length ?? 0}</span>
+              <span className="article-read">Read article</span>
+            </div>
+          </Link>
+        );
+      })}
     </div>
   );
 }
@@ -860,8 +1174,8 @@ function SiteFooter() {
     <footer className="footer">
       <div className="footer-links">
         <a href={SITE.linkedin} target="_blank" rel="noopener noreferrer">LinkedIn</a>
-      
         <a href={SITE.youtube} target="_blank" rel="noopener noreferrer">YouTube</a>
+        <Link to="/chat">Direct Chat App</Link>
         <Link to="/legal">Privacy policy and terms</Link>
       </div>
       <p className="footer-note">{'\u00A9'} {new Date().getFullYear()} {SITE.name}. Powered by <span className="brand-text">Subhams</span></p>
@@ -885,56 +1199,74 @@ export function ArchitectPortfolio() {
         <script type="application/ld+json">{JSON.stringify(PERSON_SCHEMA)}</script>
       </Helmet>
       <a className="skip-link" href="#work">Skip to products</a>
-      <Backdrop />
-      <Navigation />
+      <Backdrop/>
+      <Navigation/>
 
       <main className="container">
-        <Hero ready={ready} />
+        <Hero ready={ready}/>
 
         <section id="work" className="section">
-          <SectionHead title="Products I built" sub="Each one starts with a real problem. I wrote the logic, and I decided what to build and what to leave for later." />
+          <SectionHead sub="Each one starts with a real problem. I wrote the logic, and I decided what to build and what to leave for later." title="Products I built"/>
           <div className="product-grid">
-            {PRODUCTS.map(product => <ProductCard key={product.id} product={product} />)}
+            {PRODUCTS.map(product => <ProductCard key={product.id} product={product}/>)}
           </div>
+          <BuiltInHighlights/>
         </section>
 
         <section id="problems" className="section">
-          <SectionHead title="Problems I am working on" sub="What I have solved, what I am building, and what is still open. I keep this list honest." />
-          <ProblemBoard />
+          <SectionHead sub="What I have solved, what I am building, and what is still open. I keep this list honest." title="Problems I am working on"/>
+          <ProblemBoard/>
         </section>
 
         <section className="section" aria-labelledby="how-title">
-          <SectionHead title="How I work" />
-          <HowIWork />
+          <SectionHead id="how-title" title="How I work"/>
+          <HowIWork/>
         </section>
 
         <section id="writing" className="section">
-          <SectionHead title="Writing" sub="Notes on products, users and what I learn while building." />
-          <ArticleList articles={articles} ready={ready} />
+          <SectionHead sub="Notes on products, users and what I learn while building." title="Writing"/>
+          <ArticleList articles={articles} ready={ready}/>
         </section>
 
         <section id="contact" className="section">
-          <SectionHead title="Message me directly" sub="Hiring, a partnership, or a question about a product? Write here and I will reply in this chat." />
-          <ContactChat />
+          <SectionHead sub="Hiring, a partnership, or a question about a product? Write here and I will reply in this chat." title="Message me directly"/>
+          <ContactChat/>
         </section>
       </main>
 
-      <SiteFooter />
+      <SiteFooter/>
     </div>
   );
 }
 
 /* ==========================================================================
-   8. DIRECT CHAT (visitor side)
+8. DIRECT CHAT (Visitor Side — Embedded & Standalone /chat App Mode)
    ========================================================================== */
-function ContactChat() {
+const MAX_CHAT_WORDS = 45;
+const MAX_CHAT_CHARS = 300;
+const MAX_UNANSWERED_MSGS = 3;
+
+const CHAT_STARTERS = [
+  'Hi Pavan, reaching out about a Product Manager role.',
+  'I tried your products and have quick feedback.',
+  'Interested in collaborating with Subhams Networks.'
+];
+
+function ContactChat({ standalone = false }) {
+  const navigate = useNavigate();
   const [visitorToken, setVisitorToken] = useState(null);
   const [message, setMessage] = useState('');
   const [chatLog, setChatLog] = useState(() => {
     const saved = readJson(CHAT_KEY, []);
-    return Array.isArray(saved) ? saved : [];
+    return Array.isArray(saved)
+      ? saved.filter(msg => msg && !String(msg._id).startsWith('temp'))
+      : [];
   });
-  const [chatError, setChatError] = useState('');
+  const [chatReason, setChatReason] = useState(null);
+  const [serverLocked, setServerLocked] = useState(false);
+  const [isBanned, setIsBanned] = useState(() => loadStrikes() >= 3);
+  const [adminTyping, setAdminTyping] = useState(false);
+  const [repliedPing, setRepliedPing] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [showEmoji, setShowEmoji] = useState(false);
   const [menuFor, setMenuFor] = useState(null);
@@ -942,22 +1274,60 @@ function ContactChat() {
 
   const bodyRef = useRef(null);
   const strikes = useRef(loadStrikes());
+  const isBannedRef = useRef(isBanned);
   const errorTimer = useRef(null);
+  const pingTimer = useRef(null);
+  const visitorTypingTimer = useRef(null);
   const visitLogged = useRef(false);
 
-  const showError = useCallback((text) => {
-    setChatError(text);
+  const isAppFull = standalone || expanded;
+
+  const unansweredCount = useMemo(() => {
+    let count = 0;
+    for (let i = chatLog.length - 1; i >= 0; i -= 1) {
+      const entry = chatLog[i];
+      if (entry.sender === 'bot') continue;
+      if (entry.type === 'sent') count += 1;
+      else break;
+    }
+    return count;
+  }, [chatLog]);
+
+  const waitingForReply = unansweredCount >= MAX_UNANSWERED_MSGS || serverLocked;
+  const inputLocked = waitingForReply || isBanned;
+
+  const wordCount = useMemo(() => {
+    const trimmed = message.trim();
+    return trimmed ? trimmed.split(/\s+/).length : 0;
+  }, [message]);
+
+  const overWordLimit = wordCount > MAX_CHAT_WORDS;
+
+  const showReason = useCallback((tone, title, detail, persist = false) => {
+    setChatReason({ tone, title, detail });
     clearTimeout(errorTimer.current);
-    errorTimer.current = setTimeout(() => setChatError(''), 8000);
+    if (!persist) {
+      errorTimer.current = setTimeout(() => setChatReason(null), 9000);
+    }
   }, []);
 
-  const registerViolation = useCallback((text) => {
+  const registerViolation = useCallback((title, detail) => {
     strikes.current += 1;
     store.set(STRIKE_KEY, JSON.stringify({ count: strikes.current, at: Date.now() }));
-    showError(strikes.current >= 3 ? BAN_TEXT : text);
-  }, [showError]);
+    if (strikes.current >= 3) {
+      isBannedRef.current = true;
+      setIsBanned(true);
+      showReason('banned', 'Chat access blocked (3/3 strikes)', BAN_TEXT, true);
+    } else {
+      showReason('strike', title || `Subhams Shield Warning (Strike ${strikes.current}/3)`, detail);
+    }
+  }, [showReason]);
 
-  useEffect(() => () => clearTimeout(errorTimer.current), []);
+  useEffect(() => () => {
+    clearTimeout(errorTimer.current);
+    clearTimeout(pingTimer.current);
+    clearTimeout(visitorTypingTimer.current);
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -967,20 +1337,32 @@ function ContactChat() {
     return () => { alive = false; };
   }, []);
 
-  // Full-screen chat: lock page scroll and close with Escape
   useEffect(() => {
-    if (!expanded) return undefined;
+    if (!expanded || standalone) return undefined;
     const previous = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     const onKey = (event) => { if (event.key === 'Escape') setExpanded(false); };
     document.addEventListener('keydown', onKey);
     return () => { document.body.style.overflow = previous; document.removeEventListener('keydown', onKey); };
-  }, [expanded]);
+  }, [expanded, standalone]);
 
   useEffect(() => {
-    store.set(CHAT_KEY, JSON.stringify(chatLog));
-    if (bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollHeight; // scrolls the chat only, not the page
-  }, [chatLog]);
+    const confirmed = chatLog.filter(msg => !String(msg._id).startsWith('temp'));
+    store.set(CHAT_KEY, JSON.stringify(confirmed));
+    if (bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollHeight;
+  }, [chatLog, adminTyping]);
+
+  useEffect(() => {
+    const scrollToBottom = () => {
+      if (bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollHeight;
+    };
+    window.addEventListener('resize', scrollToBottom);
+    window.visualViewport?.addEventListener('resize', scrollToBottom);
+    return () => {
+      window.removeEventListener('resize', scrollToBottom);
+      window.visualViewport?.removeEventListener('resize', scrollToBottom);
+    };
+  }, []);
 
   useEffect(() => {
     const trackClick = () => { if (socket.connected) socket.emit('log_event', { type: 'click' }); };
@@ -998,7 +1380,11 @@ function ContactChat() {
       socket.emit('join_visitor');
       if (!visitLogged.current) { visitLogged.current = true; socket.emit('log_event', { type: 'visit' }); }
     };
-    const onDisconnect = (reason) => { setConnected(false); if (reason === 'io server disconnect') socket.connect(); };
+    const onDisconnect = (reason) => {
+      setConnected(false);
+      setAdminTyping(false);
+      if (reason === 'io server disconnect' && !isBannedRef.current) socket.connect();
+    };
     const onConnectError = (error) => {
       setConnected(false);
       if (error.message === 'Invalid or expired credentials') {
@@ -1010,18 +1396,37 @@ function ContactChat() {
 
     const onHistorySynced = (data) => {
       if (data.status === 'success' && Array.isArray(data.history)) {
-        setChatLog(data.history.map(msg => ({
+        const synced = data.history.map(msg => ({
           _id: msg._id,
           type: msg.sender === 'Visitor' ? 'sent' : 'received',
           sender: msg.sender === 'Visitor' ? 'visitor' : 'admin',
           text: msg.message,
           time: cleanTimestamp(msg.timestamp),
           reaction: msg.reaction || null
-        })));
+        }));
+        setServerLocked(false);
+        setChatLog(synced);
+
+        const last = synced[synced.length - 1];
+        if (!last || last.sender === 'admin') {
+          setChatReason(prev => (prev?.tone === 'banned' ? prev : null));
+        }
       }
     };
+    const onAdminTyping = (data) => setAdminTyping(Boolean(data?.typing));
     const onAdminMsg = (data) => {
       const isObj = typeof data === 'object' && data !== null;
+      setAdminTyping(false);
+      setServerLocked(false);
+      strikes.current = 0;
+      store.remove(STRIKE_KEY);
+      isBannedRef.current = false;
+      setIsBanned(false);
+      setChatReason(null);
+      setRepliedPing(true);
+      clearTimeout(pingTimer.current);
+      pingTimer.current = setTimeout(() => setRepliedPing(false), 6000);
+
       setChatLog(prev => [...prev, {
         _id: isObj ? data._id : `msg_${Date.now()}`,
         type: 'received',
@@ -1043,10 +1448,20 @@ function ContactChat() {
     };
     const onMsgSaved = (data) => {
       setChatLog(prev => {
-        const index = [...prev].reverse().findIndex(msg => msg.type === 'sent' && msg.text === data.message && String(msg._id).startsWith('temp'));
-        if (index === -1) return prev;
-        const realIndex = prev.length - 1 - index;
-        return prev.map((msg, i) => (i === realIndex ? { ...msg, _id: data._id, time: cleanTimestamp(data.timestamp) } : msg));
+        const reversed = [...prev].reverse();
+        let revIdx = reversed.findIndex(
+          msg => msg.type === 'sent' && msg.text === data.message && String(msg._id).startsWith('temp')
+        );
+        if (revIdx === -1) {
+          revIdx = reversed.findIndex(msg => msg.type === 'sent' && String(msg._id).startsWith('temp'));
+        }
+        if (revIdx === -1) return prev;
+        const realIndex = prev.length - 1 - revIdx;
+        return prev.map((msg, i) => (
+          i === realIndex
+            ? { ...msg, _id: data._id, text: data.message, time: cleanTimestamp(data.timestamp) }
+            : msg
+        ));
       });
     };
     const onReaction = (data) => {
@@ -1054,23 +1469,54 @@ function ContactChat() {
     };
     const onMessageRejected = (data) => {
       setChatLog(prev => prev.filter(msg => !String(msg._id).startsWith('temp')));
-      registerViolation(data.error || 'This message was blocked by the server.');
+      const errText = data?.error || '';
+      const isWait = data?.code === 'waiting_for_reply' || /3 messages|wait for pavan/i.test(errText);
+      if (isWait || /limit|words|characters|too fast|cooldown/i.test(errText)) {
+        if (isWait) setServerLocked(true);
+        showReason('limit', data?.title || 'Message paused', errText || 'Please wait for Pavan to reply.', isWait);
+        return;
+      }
+      registerViolation(data?.title, errText || 'This message was blocked by Subhams Shield.');
     };
-    const onSecurityAlert = (data) => showError(data.message);
+    const onChatNotice = (data) => {
+      setChatLog(prev => prev.filter(msg => !String(msg._id).startsWith('temp')));
+      const isWait = data?.code === 'waiting_for_reply' || /3 messages|wait for pavan/i.test(data?.error || '');
+      if (isWait) setServerLocked(true);
+      showReason('limit', data?.title || 'Message paused', data?.error || 'Please wait before sending another message.', isWait);
+    };
+    const onChatError = (data) => {
+      setChatLog(prev => prev.filter(msg => !String(msg._id).startsWith('temp')));
+      showReason('info', 'Could not send', data?.error || 'Unable to send message right now.');
+    };
+    const onSecurityAlert = (data) => {
+      setChatLog(prev => prev.filter(msg => !String(msg._id).startsWith('temp')));
+      isBannedRef.current = true;
+      setIsBanned(true);
+      showReason('banned', data?.title || 'Chat access blocked', data?.message || BAN_TEXT, true);
+    };
     const onChatWiped = () => {
       setChatLog([]);
-      showError('This conversation was ended and deleted by the administrator.');
+      setServerLocked(false);
+      setAdminTyping(false);
+      strikes.current = 0;
+      store.remove(STRIKE_KEY);
+      isBannedRef.current = false;
+      setIsBanned(false);
+      showReason('info', 'Conversation cleared', 'This conversation was ended and cleared by Pavan.');
     };
 
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
     socket.on('connect_error', onConnectError);
     socket.on('visitor_history_synced', onHistorySynced);
+    socket.on('admin_typing_status', onAdminTyping);
     socket.on('admin_msg_received', onAdminMsg);
     socket.on('bot_reply', onBotReply);
     socket.on('msg_saved_confirmation', onMsgSaved);
     socket.on('reaction_updated', onReaction);
     socket.on('message_rejected', onMessageRejected);
+    socket.on('chat_notice', onChatNotice);
+    socket.on('chat_error', onChatError);
     socket.on('security_alert', onSecurityAlert);
     socket.on('chat_wiped_by_admin', onChatWiped);
     socket.connect();
@@ -1080,33 +1526,69 @@ function ContactChat() {
       socket.off('disconnect', onDisconnect);
       socket.off('connect_error', onConnectError);
       socket.off('visitor_history_synced', onHistorySynced);
+      socket.off('admin_typing_status', onAdminTyping);
       socket.off('admin_msg_received', onAdminMsg);
       socket.off('bot_reply', onBotReply);
       socket.off('msg_saved_confirmation', onMsgSaved);
       socket.off('reaction_updated', onReaction);
       socket.off('message_rejected', onMessageRejected);
+      socket.off('chat_notice', onChatNotice);
+      socket.off('chat_error', onChatError);
       socket.off('security_alert', onSecurityAlert);
       socket.off('chat_wiped_by_admin', onChatWiped);
       socket.disconnect();
       socket.auth = {};
     };
-  }, [visitorToken, registerViolation, showError]);
+  }, [visitorToken, registerViolation, showReason]);
+
+  const sendText = (rawText) => {
+    const trimmed = (rawText || '').trim();
+    if (!trimmed) return;
+
+    if (isBanned) {
+      showReason('banned', 'Chat access blocked', 'Your session is blocked due to repeated policy violations.', true);
+      return;
+    }
+    if (waitingForReply) {
+      showReason('limit', '3/3 messages sent \u00B7 Waiting for Pavan', 'To prevent spam, messaging pauses after 3 unanswered notes and unlocks automatically when Pavan replies.', true);
+      return;
+    }
+    if (trimmed.length > MAX_CHAT_CHARS) {
+      showReason('limit', 'Character limit reached', `Please keep messages under ${MAX_CHAT_CHARS} characters.`);
+      return;
+    }
+    if (trimmed.split(/\s+/).length > MAX_CHAT_WORDS) {
+      showReason('limit', 'Word limit reached', `Please keep messages under ${MAX_CHAT_WORDS} words.`);
+      return;
+    }
+    if (!visitorToken || !socket.connected) {
+      showReason('info', 'Connecting\u2026', 'Still connecting to Subhams Server. Please try again in a few seconds.');
+      return;
+    }
+
+    const scan = scanClientMessage(trimmed);
+    if (!scan.safe) {
+      if (scan.severity === 'abuse') {
+        registerViolation('Subhams Shield Blocked', scan.error);
+      } else {
+        showReason('info', 'Please edit your message', scan.error);
+      }
+      return;
+    }
+
+    setChatReason(null);
+    clearTimeout(visitorTypingTimer.current);
+    socket.emit('visitor_typing', { typing: false });
+    socket.emit('stream_secure_msg', { message: scan.text });
+    setChatLog(prev => [...prev, { _id: `temp_${Date.now()}`, type: 'sent', sender: 'visitor', text: scan.text, time: getCleanTime(), reaction: null }]);
+    setMessage('');
+    setShowEmoji(false);
+    setMenuFor(null);
+  };
 
   const handleSend = (event) => {
     event.preventDefault();
-    if (!message.trim()) return;
-    if (!visitorToken || !socket.connected) {
-      showError('Still connecting to the server. Please try again in a few seconds.');
-      return;
-    }
-    const scan = scanClientMessage(message);
-    if (!scan.safe) { registerViolation(scan.error); return; }
-
-    setChatError('');
-    socket.emit('stream_secure_msg', { message: scan.text });
-    setChatLog(prev => [...prev, { _id: `temp_${Date.now()}`, type: 'sent', text: scan.text, time: getCleanTime(), reaction: null }]);
-    setMessage('');
-    setShowEmoji(false);
+    sendText(message);
   };
 
   const handleReact = (messageId, reaction) => {
@@ -1116,87 +1598,256 @@ function ContactChat() {
     setMenuFor(null);
   };
 
+  const shownCount = Math.min(MAX_UNANSWERED_MSGS, serverLocked ? MAX_UNANSWERED_MSGS : unansweredCount);
+
   return (
-    <div className={`chat${expanded ? ' expanded' : ''}`}>
-      <div className="chat-head">
+    <div className={`chat wa-chat wa-ai-premium${isAppFull ? ' expanded' : ''}${standalone ? ' is-standalone' : ''}`}>
+      <div className="chat-head wa-head">
         <div className="chat-who">
+          {standalone && (
+            <button type="button" className="wa-back-btn" onClick={() => navigate('/')} aria-label="Back to portfolio">
+              <ArrowLeft size={19} />
+            </button>
+          )}
           <div className="chat-avatar">
             <img src="/profile.png" alt="" width="44" height="44" />
-            <span className={`dot ${connected ? 'live' : 'wait'}`} aria-hidden="true" />
+            <span className={`dot ${isBanned ? 'bad' : connected ? 'live' : 'wait'}`} aria-hidden="true" />
           </div>
-          <div>
-            <strong>{SITE.short}</strong>
-            <span className="chat-sub">{connected ? 'Connected' : 'Connecting to the server\u2026'}</span>
+          <div className="wa-who-text">
+            <div className="wa-name-row">
+              <strong>{SITE.short}</strong>
+              <span className="wa-shield-tag"><ShieldCheck aria-hidden="true" size={11} /> Shield</span>
+            </div>
+            <span className={`chat-sub${adminTyping ? ' is-typing' : repliedPing ? ' is-replied' : ''}`}>
+              {isBanned
+                ? 'Blocked by Subhams Shield'
+                : adminTyping
+                  ? 'typing\u2026'
+                  : repliedPing
+                    ? 'Online \u00B7 Replied'
+                    : connected
+                      ? 'Online \u00B7 No-login private chat'
+                      : 'Connecting\u2026'}
+            </span>
           </div>
         </div>
-        <button type="button" className="icon-btn" onClick={() => setExpanded(value => !value)} aria-label={expanded ? 'Minimize chat' : 'Expand chat'}>
-          {expanded ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
-        </button>
+
+        <div className="wa-head-actions">
+          {!standalone && (
+            <Link aria-label="Open standalone Direct Chat app" className="wa-expand-btn is-app-link" to="/chat">
+              <Sparkles aria-hidden="true" size={14} />
+              <span>Open App</span>
+            </Link>
+          )}
+          {!standalone && (
+            <button
+              type="button"
+              className="wa-expand-btn"
+              onClick={() => setExpanded(value => !value)}
+              aria-label={expanded ? 'Close full screen chat' : 'Open full screen chat'}
+            >
+              {expanded ? <Minimize2 aria-hidden="true" size={15} /> : <Maximize2 aria-hidden="true" size={15} />}
+              <span>{expanded ? 'Close' : 'Expand'}</span>
+            </button>
+          )}
+        </div>
       </div>
 
-      <div className="chat-body" ref={bodyRef}>
-        <p className="chat-hint"><ShieldCheck size={14} aria-hidden="true" /> Your messages are saved so you can continue this conversation later.</p>
-        {chatLog.length === 0 && <p className="chat-empty">Say hello. Tell me who you are and what you would like to talk about.</p>}
+      <div className="chat-body wa-body" ref={bodyRef} onClick={() => setMenuFor(null)}>
+        <p className="wa-encrypt-pill">
+          <ShieldCheck aria-hidden="true" size={13} />
+          <span>No phone or email login &middot; Protected by Subhams Shield</span>
+        </p>
+
+        {chatLog.length === 0 && (
+          <div className="wa-empty">
+            <span className="wa-empty-badge"><Sparkles aria-hidden="true" size={13} /> Direct Secure Line</span>
+            <strong>Message {SITE.short} directly</strong>
+            <span>Private session stored only on this device. Tap a starter or write below:</span>
+            <div className="wa-starters">
+              {CHAT_STARTERS.map(starter => (
+                <button
+                  key={starter}
+                  type="button"
+                  className="wa-starter-btn"
+                  disabled={inputLocked || !connected}
+                  onClick={() => sendText(starter)}
+                >
+                  {starter}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {chatLog.map((log, i) => {
           const mine = log.type === 'sent';
-          const canReact = log._id && !String(log._id).startsWith('temp');
-          const trigger = canReact && (
-            <button type="button" className="react-trigger" aria-label="Add a reaction" onClick={() => setMenuFor(menuFor === log._id ? null : log._id)}>
-              <Plus size={14} />
-            </button>
-          );
+          const isTemp = !log._id || String(log._id).startsWith('temp');
+          const canReact = !isTemp && log.sender !== 'bot';
+
           return (
-            <div key={log._id || i} className={`msg-wrap ${mine ? 'sent' : 'received'}${log.reaction ? ' has-reaction' : ''}`}>
-              <div className="msg-row">
-                {mine && trigger}
-                <div className="msg">
-                  {!mine && <span className="msg-author">{log.sender === 'bot' ? 'Subhams AI agent' : SITE.short}</span>}
-                  {log.text}
-                  <span className="msg-time">{log.time}</span>
-                  {log.reaction && <span className="msg-reaction">{log.reaction}</span>}
+            <div
+              key={log._id || i}
+              className={`msg-wrap wa-wrap ${mine ? 'sent' : 'received'}${log.reaction ? ' has-reaction' : ''}`}
+            >
+              <div className="msg-row wa-row">
+                <div
+                  className={`msg wa-bubble${log.sender === 'admin' ? ' is-admin-grow' : ''}${canReact ? ' is-reactable' : ''}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (canReact) setMenuFor(menuFor === log._id ? null : log._id);
+                  }}
+                >
+                  {!mine && log.sender === 'bot' && (
+                    <span className="msg-author is-bot">Subhams AI</span>
+                  )}
+                  <span className="wa-text">{log.text}</span>
+                  <span className="wa-meta">
+                    <span className="wa-time">{log.time}</span>
+                    {mine && (
+                      <span
+                        className={`wa-ticks${isTemp ? '' : ' is-delivered'}`}
+                        aria-label={isTemp ? 'Sending' : 'Delivered'}
+                      >
+                        {isTemp ? '\u2713' : '\u2713\u2713'}
+                      </span>
+                    )}
+                  </span>
+                  {log.reaction && <span className="msg-reaction wa-reaction">{log.reaction}</span>}
                 </div>
-                {!mine && trigger}
               </div>
+
               {menuFor === log._id && canReact && (
-                <div className="react-menu">
+                <div className="react-menu wa-react-menu" onClick={(e) => e.stopPropagation()}>
                   {QUICK_REACTIONS.map(emoji => (
-                    <button key={emoji} type="button" onClick={() => handleReact(log._id, emoji)}>{emoji}</button>
+                    <button key={emoji} type="button" onClick={() => handleReact(log._id, emoji)}>
+                      {emoji}
+                    </button>
                   ))}
                 </div>
               )}
             </div>
           );
         })}
-      </div>
 
-      <div className="chat-foot">
-        {chatError && (
-          <div className="chat-alert" role="alert">
-            <AlertTriangle size={20} aria-hidden="true" />
-            <span>{chatError}</span>
+        {adminTyping && (
+          <div className="msg-wrap wa-wrap received">
+            <div className="msg wa-bubble typing-bubble" role="status" aria-live="polite">
+              <span className="typing-dots" aria-label="Pavan is typing">
+                <i /><i /><i />
+              </span>
+            </div>
           </div>
         )}
-        {showEmoji && (
-          <div className="emoji-row">
+      </div>
+
+      <div className="chat-foot wa-foot">
+        <div className={`chat-limit-bar wa-limit${inputLocked || overWordLimit ? ' is-locked' : repliedPing ? ' is-unlocked' : ''}`}>
+          <div className="chat-limit-top">
+            <span>
+              {isBanned
+                ? 'Blocked \u00B7 Policy violations'
+                : waitingForReply
+                  ? '3/3 sent \u00B7 Waiting for Pavan'
+                  : repliedPing
+                    ? 'Pavan replied \u00B7 Chat unlocked'
+                    : `${shownCount}/${MAX_UNANSWERED_MSGS} before reply`}
+            </span>
+            <span className={overWordLimit ? 'is-over' : ''}>
+              {wordCount}/{MAX_CHAT_WORDS} words
+            </span>
+          </div>
+          <div className="limit-track dark" aria-hidden="true">
+            <span
+              className={`limit-fill${inputLocked ? ' is-empty' : ''}`}
+              style={{ width: `${isBanned ? 100 : (shownCount / MAX_UNANSWERED_MSGS) * 100}%` }}
+            />
+          </div>
+        </div>
+
+        {(chatReason || (waitingForReply && !isBanned)) && (
+          <div
+            className={`chat-reason-card tone-${chatReason?.tone || 'limit'}`}
+            role="alert"
+          >
+            <AlertTriangle aria-hidden="true" size={17} />
+            <div>
+              <strong>{chatReason?.title || '3-message limit reached \u00B7 Waiting for Pavan'}</strong>
+              <p>
+                {chatReason?.detail || 'You sent 3 unanswered messages. Chat unlocks automatically as soon as Pavan replies.'}
+              </p>
+            </div>
+          </div>
+        )}
+
+        {showEmoji && !inputLocked && (
+          <div className="emoji-row wa-emojis">
             {EMOJIS.map(emoji => (
-              <button key={emoji} type="button" className="emoji-btn" onClick={() => setMessage(prev => prev + emoji)}>{emoji}</button>
+              <button
+                key={emoji}
+                type="button"
+                className="emoji-btn"
+                onClick={() => setMessage(prev => prev + emoji)}
+              >
+                {emoji}
+              </button>
             ))}
           </div>
         )}
-        <form className="chat-form" onSubmit={handleSend}>
-          <button type="button" className="icon-btn ghost" onClick={() => setShowEmoji(value => !value)} aria-label="Insert emoji"><Plus size={18} /></button>
-          <input
-            className={`chat-input${chatError ? ' is-error' : ''}`}
-            value={message}
-            onChange={(event) => { setMessage(event.target.value); if (chatError) setChatError(''); }}
-            placeholder={'Write to Pavan\u2026'}
-            aria-label="Your message"
-            maxLength={1000}
-            autoComplete="off"
-            enterKeyHint="send"
-          />
-          <button type="submit" className="send-btn" aria-label="Send message"><Send size={18} /></button>
+
+        <form className="chat-form wa-form" onSubmit={handleSend}>
+          <div className={`wa-input-pill${chatReason || overWordLimit ? ' is-error' : ''}${inputLocked ? ' is-disabled' : ''}`}>
+            <button
+              type="button"
+              className="wa-emoji-toggle"
+              disabled={inputLocked}
+              onClick={() => setShowEmoji(value => !value)}
+              aria-label="Insert emoji"
+            >
+              <Plus size={19} />
+            </button>
+            <input
+              className="wa-input"
+              value={message}
+              disabled={inputLocked}
+              onFocus={() => {
+                setTimeout(() => {
+                  if (bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollHeight;
+                }, 280);
+              }}
+              onChange={(event) => {
+                const val = event.target.value;
+                setMessage(val);
+                if (chatReason && chatReason.tone !== 'banned') setChatReason(null);
+                if (socket.connected && !inputLocked) {
+                  socket.emit('visitor_typing', { typing: Boolean(val.trim()) });
+                  clearTimeout(visitorTypingTimer.current);
+                  visitorTypingTimer.current = setTimeout(() => {
+                    socket.emit('visitor_typing', { typing: false });
+                  }, 2200);
+                }
+              }}
+              placeholder={
+                isBanned
+                  ? 'Blocked by Subhams Shield'
+                  : waitingForReply
+                    ? 'Waiting for Pavan to reply\u2026'
+                    : 'Message'
+              }
+              aria-label="Your message"
+              maxLength={MAX_CHAT_CHARS}
+              autoComplete="off"
+              enterKeyHint="send"
+            />
+          </div>
+          <button
+            type="submit"
+            className="wa-send-btn"
+            disabled={inputLocked || !message.trim() || overWordLimit}
+            aria-label="Send message"
+          >
+            <Send size={18} />
+          </button>
         </form>
       </div>
     </div>
@@ -1204,7 +1855,7 @@ function ContactChat() {
 }
 
 /* ==========================================================================
-   9. ARTICLE PAGE
+9. ARTICLE PAGE
    ========================================================================== */
 export function ArticleView() {
   const { slug } = useParams();
@@ -1279,7 +1930,7 @@ export function ArticleView() {
   if (state !== 'ready') {
     return (
       <div className="page state-page">
-        <Backdrop />
+        <Backdrop/>
         <div className="glass state-card">
           <h1>{state === 'loading' ? 'Loading the article\u2026' : 'Article not found'}</h1>
           <p>{state === 'loading' ? 'The server may take a moment to wake up.' : 'This link may be old or mistyped.'}</p>
@@ -1308,11 +1959,11 @@ export function ArticleView() {
         <meta name="twitter:title" content={article.title} />
         <meta name="twitter:description" content={description} />
       </Helmet>
-      <Backdrop />
+      <Backdrop/>
 
       <div className="article-bar">
-        <button type="button" className="back-btn glass" onClick={() => navigate('/')}><ArrowLeft size={18} aria-hidden="true" /> Back to portfolio</button>
-        <ThemeToggle />
+        <button type="button" className="back-btn glass" onClick={() => navigate('/')}><ArrowLeft aria-hidden="true" size={18}/> Back to portfolio</button>
+        <ThemeToggle/>
       </div>
 
       <article className="reader glass">
@@ -1327,13 +1978,13 @@ export function ArticleView() {
               </div>
             </div>
             <button type="button" onClick={handleLike} disabled={isLiking} className={`like-btn${liked ? ' liked' : ''}`} aria-pressed={liked}>
-              <Heart size={18} aria-hidden="true" /> {article.likes || 0}
+              <Heart aria-hidden="true" size={18}/> {article.likes || 0}
               <span className="sr-only">{liked ? 'Liked' : 'Like this article'}</span>
             </button>
           </div>
         </header>
 
-        <MarkdownView text={article.content} />
+        <MarkdownView text={article.content}/>
 
         <section className="comments" aria-labelledby="comments-title">
           <h2 id="comments-title" className="comments-title">Discussion ({article.comments?.length || 0})</h2>
@@ -1357,25 +2008,23 @@ export function ArticleView() {
           </div>
         </section>
       </article>
-      <SiteFooter />
+      <SiteFooter/>
     </div>
   );
 }
 
 /* ==========================================================================
-   10. ADMIN DASHBOARD (chats and writing)
+10. ADMIN DASHBOARD (Strict Google Sign-In, Chats, and Writing)
    ========================================================================== */
 export function AdminDashboard() {
+  const [typingRooms, setTypingRooms] = useState({});
   const [adminView, setAdminView] = useState('chats');
   const [adminToken, setAdminToken] = useState(() => sessionStorage.getItem(ADMIN_TOKEN_KEY) || '');
-  const [adminPassword, setAdminPassword] = useState('');
   const [loginError, setLoginError] = useState('');
   const [isLoggingIn, setIsLoggingIn] = useState(false);
+  const [googleReady, setGoogleReady] = useState(false);
   const [analytics, setAnalytics] = useState({ visits: 0, clicks: 0, searches: 0 });
-  const [conversations, setConversations] = useState(() => {
-    const saved = readJson(ADMIN_CHATS_KEY, {});
-    return saved && typeof saved === 'object' ? saved : {};
-  });
+  const [conversations, setConversations] = useState(readAdminSessionChats);
   const [activeRoom, setActiveRoom] = useState(null);
   const [replyInputs, setReplyInputs] = useState({});
   const [isConnected, setIsConnected] = useState(false);
@@ -1387,14 +2036,87 @@ export function AdminDashboard() {
   const [publishMsg, setPublishMsg] = useState('');
   const chatRef = useRef(null);
   const activeRoomRef = useRef(null);
+  const typingTimer = useRef(null);
+  const googleBtnRef = useRef(null);
 
+  useEffect(() => () => clearTimeout(typingTimer.current), []);
   useEffect(() => { activeRoomRef.current = activeRoom; }, [activeRoom]);
 
   useEffect(() => {
     if (chatRef.current && adminView === 'chats') chatRef.current.scrollTop = chatRef.current.scrollHeight;
-  }, [conversations, activeRoom, adminView]);
+  }, [conversations, activeRoom, adminView, typingRooms]);
 
-  useEffect(() => { store.set(ADMIN_CHATS_KEY, JSON.stringify(conversations)); }, [conversations]);
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(ADMIN_CHATS_KEY, JSON.stringify(conversations));
+    } catch { /* session storage unavailable */ }
+  }, [conversations]);
+
+  const handleGoogleCredential = useCallback(async (response) => {
+    const credential = response?.credential;
+    if (!credential) {
+      setLoginError('Google sign-in did not return a valid credential.');
+      return;
+    }
+    setIsLoggingIn(true);
+    setLoginError('');
+    try {
+      const res = await fetch(`${BACKEND_URL}/api/admin/google-login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ credential })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setLoginError(data.error || (res.status === 429 ? 'Too many attempts. Try again later.' : 'Access denied.'));
+        return;
+      }
+      if (!data.token) throw new Error('Missing admin session token');
+      sessionStorage.setItem(ADMIN_TOKEN_KEY, data.token);
+      setAdminToken(data.token);
+    } catch (error) {
+      console.error('Google admin login failed:', error);
+      setLoginError('Unable to reach server. Please check connection and try again.');
+    } finally {
+      setIsLoggingIn(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (adminToken || !GOOGLE_CLIENT_ID) return undefined;
+    let cancelled = false;
+    let timer;
+
+    const mountGoogleButton = () => {
+      if (cancelled) return;
+      const gsi = window.google?.accounts?.id;
+      if (!gsi || !googleBtnRef.current) {
+        timer = setTimeout(mountGoogleButton, 250);
+        return;
+      }
+      gsi.initialize({
+        client_id: GOOGLE_CLIENT_ID,
+        callback: handleGoogleCredential,
+        auto_select: false,
+        cancel_on_tap_outside: true
+      });
+      googleBtnRef.current.innerHTML = '';
+      gsi.renderButton(googleBtnRef.current, {
+        theme: 'filled_black',
+        size: 'large',
+        shape: 'pill',
+        text: 'signin_with',
+        width: 280
+      });
+      setGoogleReady(true);
+    };
+
+    mountGoogleButton();
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [adminToken, handleGoogleCredential]);
 
   useEffect(() => {
     if (!adminToken) {
@@ -1411,7 +2133,7 @@ export function AdminDashboard() {
       if (error.message === 'Invalid or expired credentials') {
         sessionStorage.removeItem(ADMIN_TOKEN_KEY);
         setAdminToken('');
-        setLoginError('Your admin session expired. Please sign in again.');
+        setLoginError('Your admin session expired. Please sign in with Google again.');
       } else {
         setLoginError('Unable to connect to the admin service.');
       }
@@ -1432,10 +2154,15 @@ export function AdminDashboard() {
       }
     };
     const onNewVisitorMsg = (data) => {
+      setTypingRooms(prev => ({ ...prev, [data.roomId]: false }));
       setConversations(prev => ({
         ...prev,
         [data.roomId]: [...(prev[data.roomId] || []), { _id: data._id, sender: 'visitor', text: data.message, time: cleanTimestamp(data.timestamp), reaction: data.reaction }]
       }));
+    };
+    const onVisitorTyping = (data) => {
+      if (!data?.roomId) return;
+      setTypingRooms(prev => ({ ...prev, [data.roomId]: Boolean(data.typing) }));
     };
     const onReaction = (data) => {
       setConversations(prev => {
@@ -1457,6 +2184,8 @@ export function AdminDashboard() {
     const onAnalyticsUpdate = (data) => setAnalytics(data);
     const onChatDeletedSuccess = (data) => {
       setConversations(prev => { const next = { ...prev }; delete next[data.roomId]; return next; });
+      setReplyInputs(prev => { const next = { ...prev }; delete next[data.roomId]; return next; });
+      setTypingRooms(prev => { const next = { ...prev }; delete next[data.roomId]; return next; });
       if (activeRoomRef.current === data.roomId) setActiveRoom(null);
     };
 
@@ -1469,6 +2198,7 @@ export function AdminDashboard() {
     socket.on('admin_msg_saved', onAdminSaved);
     socket.on('analytics_update', onAnalyticsUpdate);
     socket.on('chat_deleted_success', onChatDeletedSuccess);
+    socket.on('visitor_typing_status', onVisitorTyping);
     socket.connect();
 
     return () => {
@@ -1481,40 +2211,16 @@ export function AdminDashboard() {
       socket.off('admin_msg_saved', onAdminSaved);
       socket.off('analytics_update', onAnalyticsUpdate);
       socket.off('chat_deleted_success', onChatDeletedSuccess);
+      socket.off('visitor_typing_status', onVisitorTyping);
       socket.disconnect();
       socket.auth = {};
     };
   }, [adminToken]);
 
-  const handleAdminLogin = async (event) => {
-    event.preventDefault();
-    setIsLoggingIn(true);
-    setLoginError('');
-    try {
-      const response = await fetch(`${BACKEND_URL}/api/admin/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password: adminPassword })
-      });
-      if (!response.ok) {
-        setLoginError(response.status === 429 ? 'Too many attempts. Try again later.' : 'Invalid password.');
-        return;
-      }
-      const { token } = await response.json();
-      if (!token) throw new Error('Missing admin session token');
-      sessionStorage.setItem(ADMIN_TOKEN_KEY, token);
-      setAdminToken(token);
-      setAdminPassword('');
-    } catch (error) {
-      console.error('Admin login failed:', error);
-      setLoginError('Unable to sign in. Check the connection and try again.');
-    } finally {
-      setIsLoggingIn(false);
-    }
-  };
-
   const handleAdminLogout = () => {
+    window.google?.accounts?.id?.disableAutoSelect();
     sessionStorage.removeItem(ADMIN_TOKEN_KEY);
+    sessionStorage.removeItem(ADMIN_CHATS_KEY);
     setAdminToken('');
     setConversations({});
     setActiveRoom(null);
@@ -1522,9 +2228,11 @@ export function AdminDashboard() {
 
   const sendReply = (event, roomId) => {
     event.preventDefault();
-    const text = replyInputs[roomId];
-    if (!text || !text.trim() || !adminToken) return;
+    const text = (replyInputs[roomId] || '').trim();
+    if (!text || !adminToken) return;
     socket.emit('admin_reply', { targetRoom: roomId, message: text });
+    clearTimeout(typingTimer.current);
+    socket.emit('admin_typing', { targetRoom: roomId, typing: false });
     setConversations(prev => ({
       ...prev,
       [roomId]: [...(prev[roomId] || []), { _id: `temp_${Date.now()}`, sender: 'admin', text, time: getCleanTime(), reaction: null }]
@@ -1574,15 +2282,36 @@ export function AdminDashboard() {
   };
 
   if (!adminToken) {
+    const isLanIp = /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(window.location.hostname);
     return (
       <main className="admin-login">
-        <form onSubmit={handleAdminLogin} className="admin-login-card">
-          <h1>Admin sign in</h1>
-          <label htmlFor="admin-password">Admin password</label>
-          <input id="admin-password" type="password" autoComplete="current-password" value={adminPassword} onChange={(e) => setAdminPassword(e.target.value)} required />
+        <Helmet>
+          <title>Admin Access | Subhams Networks</title>
+          <meta name="robots" content="noindex, nofollow" />
+        </Helmet>
+        <div className="admin-login-card">
+          <span className="admin-badge"><ShieldCheck aria-hidden="true" size={14}/> Owner-Only Google Access</span>
+          <h1>Subhams Admin Hub</h1>
+          <p className="admin-login-sub">
+            Password login is disabled. Sign in with the authorized owner Google account to access chats and publishing.
+          </p>
+
+          {!GOOGLE_CLIENT_ID ? (
+            <p role="alert" className="form-error">Missing VITE_GOOGLE_CLIENT_ID in frontend environment variables.</p>
+          ) : isLanIp ? (
+            <p role="alert" className="form-error">
+              Google Sign-In requires localhost or HTTPS. Open on http://localhost:5173 (laptop) or [https://subhamsnetworks.in](https://subhamsnetworks.in) (phone).
+            </p>
+          ) : (
+            <div className="google-btn-slot">
+              <div ref={googleBtnRef} />
+              {!googleReady && <span className="admin-login-sub">Loading Google Sign-In&hellip;</span>}
+            </div>
+          )}
+
+          {isLoggingIn && <p className="ad-msg" role="status">Verifying Google identity&hellip;</p>}
           {loginError && <p role="alert" className="form-error">{loginError}</p>}
-          <button type="submit" disabled={isLoggingIn} className="ad-btn primary wide">{isLoggingIn ? 'Signing in\u2026' : 'Sign in'}</button>
-        </form>
+        </div>
       </main>
     );
   }
@@ -1593,6 +2322,10 @@ export function AdminDashboard() {
 
   return (
     <div className="admin" data-mobile-main={mobileMain ? 'true' : 'false'}>
+      <Helmet>
+        <title>Admin Hub | Subhams Networks</title>
+        <meta name="robots" content="noindex, nofollow" />
+      </Helmet>
       <aside className="ad-side">
         <div className="ad-tabs">
           <button type="button" className={`ad-tab${adminView === 'chats' ? ' active' : ''}`} onClick={() => setAdminView('chats')}>Live chats</button>
@@ -1605,7 +2338,7 @@ export function AdminDashboard() {
               <h2>Active chats</h2>
               <div className="ad-bar-actions">
                 <span className={`dot ${isConnected ? 'live' : 'bad'}`} title={isConnected ? 'Online' : 'Offline'} />
-                <button type="button" className="ad-btn ghost" onClick={handleAdminLogout}><LogOut size={14} aria-hidden="true" /> Sign out</button>
+                <button type="button" className="ad-btn ghost" onClick={handleAdminLogout}><LogOut aria-hidden="true" size={14}/> Sign out</button>
               </div>
             </div>
             <div className="ad-stats">
@@ -1623,7 +2356,9 @@ export function AdminDashboard() {
                     <span className="ad-avatar" aria-hidden="true">{roomName(roomId).slice(-2)}</span>
                     <span className="ad-room-text">
                       <span className="ad-room-top"><strong>{roomName(roomId)}</strong><span>{last?.time}</span></span>
-                      <span className="ad-room-last">{last?.sender === 'admin' ? 'You: ' : ''}{last?.text}</span>
+                      <span className={`ad-room-last${typingRooms[roomId] ? ' is-typing' : ''}`}>
+                        {typingRooms[roomId] ? 'typing\u2026' : `${last?.sender === 'admin' ? 'You: ' : ''}${last?.text || ''}`}
+                      </span>
                     </span>
                   </button>
                 );
@@ -1636,7 +2371,7 @@ export function AdminDashboard() {
       <main className="ad-main">
         {adminView === 'write' ? (
           <div className="ad-write">
-            <button type="button" className="ad-btn ghost ad-back" onClick={() => setAdminView('chats')}><ArrowLeft size={16} aria-hidden="true" /> Back to chats</button>
+            <button type="button" className="ad-btn ghost ad-back" onClick={() => setAdminView('chats')}><ArrowLeft aria-hidden="true" size={16}/> Back to chats</button>
             <h2>Write a new article</h2>
             <form onSubmit={handlePublishArticle} className="ad-write-form">
               <input className="ad-title-input" value={articleTitle} onChange={(e) => setArticleTitle(e.target.value)} placeholder="Article title" aria-label="Article title" maxLength={180} />
@@ -1650,13 +2385,18 @@ export function AdminDashboard() {
           <div className="ad-chat">
             <div className="ad-head">
               <div className="ad-head-who">
-                <button type="button" className="icon-btn ad-back" onClick={() => setActiveRoom(null)} aria-label="Back to chat list"><ArrowLeft size={18} /></button>
+                <button type="button" className="icon-btn ad-back" onClick={() => setActiveRoom(null)} aria-label="Back to chat list"><ArrowLeft size={18}/></button>
                 <span className="ad-avatar" aria-hidden="true">{roomName(activeRoom).slice(-2)}</span>
-                <div><strong>{roomName(activeRoom)}</strong><span className="ad-live">Active chat</span></div>
+                <div>
+                  <strong>{roomName(activeRoom)}</strong>
+                  <span className={`ad-live${typingRooms[activeRoom] ? ' is-typing' : ''}`}>
+                    {typingRooms[activeRoom] ? 'typing\u2026' : 'Active chat'}
+                  </span>
+                </div>
               </div>
               <div className="ad-head-actions">
-                <button type="button" className="ad-btn danger" onClick={() => wipeConversation(activeRoom)}><Trash2 size={15} aria-hidden="true" /> Delete chat</button>
-                <button type="button" className="ad-btn ghost" onClick={() => setActiveRoom(null)}><X size={15} aria-hidden="true" /> Close</button>
+                <button type="button" className="ad-btn danger" onClick={() => wipeConversation(activeRoom)}><Trash2 aria-hidden="true" size={15}/> Delete chat</button>
+                <button type="button" className="ad-btn ghost" onClick={() => setActiveRoom(null)}><X aria-hidden="true" size={15}/> Close</button>
               </div>
             </div>
 
@@ -1665,7 +2405,7 @@ export function AdminDashboard() {
                 const mine = m.sender === 'admin';
                 const canReact = m._id && !String(m._id).startsWith('temp');
                 const trigger = canReact && (
-                  <button type="button" className="react-trigger" aria-label="Add a reaction" onClick={() => setMenuFor(menuFor === m._id ? null : m._id)}><Plus size={14} /></button>
+                  <button type="button" className="react-trigger" aria-label="Add a reaction" onClick={() => setMenuFor(menuFor === m._id ? null : m._id)}><Plus size={14}/></button>
                 );
                 return (
                   <div key={m._id || i} className={`msg-wrap ${mine ? 'sent' : 'received'}${m.reaction ? ' has-reaction' : ''}`}>
@@ -1687,6 +2427,16 @@ export function AdminDashboard() {
                   </div>
                 );
               })}
+
+              {typingRooms[activeRoom] && (
+                <div className="msg-wrap received">
+                  <div className="msg typing-bubble" role="status" aria-live="polite">
+                    <span className="typing-dots" aria-label="Visitor is typing">
+                      <i /><i /><i />
+                    </span>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="ad-foot">
@@ -1698,15 +2448,29 @@ export function AdminDashboard() {
                 </div>
               )}
               <form className="chat-form" onSubmit={(event) => sendReply(event, activeRoom)}>
-                <button type="button" className="icon-btn ghost" onClick={() => setShowEmoji(value => !value)} aria-label="Insert emoji"><Plus size={18} /></button>
-                <input className="chat-input" value={replyInputs[activeRoom] || ''} onChange={(e) => setReplyInputs(prev => ({ ...prev, [activeRoom]: e.target.value }))} placeholder={'Message the visitor\u2026'} aria-label="Reply" />
-                <button type="submit" className="send-btn" aria-label="Send reply"><Send size={18} /></button>
+                <button type="button" className="icon-btn ghost" onClick={() => setShowEmoji(value => !value)} aria-label="Insert emoji"><Plus size={18}/></button>
+                <input
+                  className="chat-input"
+                  value={replyInputs[activeRoom] || ''}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setReplyInputs(prev => ({ ...prev, [activeRoom]: val }));
+                    socket.emit('admin_typing', { targetRoom: activeRoom, typing: Boolean(val.trim()) });
+                    clearTimeout(typingTimer.current);
+                    typingTimer.current = setTimeout(() => {
+                      socket.emit('admin_typing', { targetRoom: activeRoom, typing: false });
+                    }, 2200);
+                  }}
+                  placeholder={'Message the visitor\u2026'}
+                  aria-label="Reply"
+                />
+                <button type="submit" className="send-btn" aria-label="Send reply"><Send size={18}/></button>
               </form>
             </div>
           </div>
         ) : (
           <div className="ad-empty">
-            <ShieldCheck size={40} aria-hidden="true" />
+            <ShieldCheck aria-hidden="true" size={40}/>
             <h2>Admin hub</h2>
             <p>Select a chat on the left to start replying.</p>
           </div>
@@ -1717,30 +2481,61 @@ export function AdminDashboard() {
 }
 
 /* ==========================================================================
-   11. ROUTES
+11. STANDALONE DIRECT CHAT APP & ROUTES
    ========================================================================== */
+function DirectChatApp() {
+  return (
+    <main className="wa-app-shell">
+      <Helmet>
+        <title>{`Subhams Direct Chat | ${SITE.short}`}</title>
+        <meta name="description" content="No-login, privacy-first direct messenger protected by Subhams Shield." />
+      </Helmet>
+      <ContactChat standalone/>
+    </main>
+  );
+}
+
 function NotFound() {
   return (
     <div className="page state-page">
-      <Backdrop />
+      <Backdrop/>
       <div className="glass state-card">
         <h1>Page not found</h1>
         <p>This page does not exist. Let us take you back home.</p>
-        <Link to="/" className="ad-btn primary">Go to the portfolio</Link>
+        <Link className="ad-btn primary" to="/">Go to the portfolio</Link>
       </div>
     </div>
   );
 }
 
 export default function App() {
-  const adminPath = import.meta.env.VITE_ADMIN_ROUTE || '/fallback-admin-route';
+  useEffect(() => {
+    const isField = (el) => el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA');
+    const onFocusIn = (e) => {
+      if (isField(e.target)) document.body.classList.add('kb-open');
+    };
+    const onFocusOut = () => {
+      setTimeout(() => {
+        if (!isField(document.activeElement)) document.body.classList.remove('kb-open');
+      }, 120);
+    };
+    document.addEventListener('focusin', onFocusIn);
+    document.addEventListener('focusout', onFocusOut);
+    return () => {
+      document.removeEventListener('focusin', onFocusIn);
+      document.removeEventListener('focusout', onFocusOut);
+      document.body.classList.remove('kb-open');
+    };
+  }, []);
+
   return (
     <ThemeProvider>
       <BrowserRouter>
         <Routes>
           <Route path="/" element={<ArchitectPortfolio />} />
+          <Route path="/chat" element={<DirectChatApp />} />
           <Route path="/article/:slug" element={<ArticleView />} />
-          <Route path={adminPath} element={<AdminDashboard />} />
+          <Route path={ADMIN_ROUTE} element={<AdminDashboard />} />
           <Route path="/legal" element={<LegalPolicy />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
