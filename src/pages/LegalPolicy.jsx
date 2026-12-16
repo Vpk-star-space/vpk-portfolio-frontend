@@ -330,7 +330,7 @@ const LegalPolicy = () => {
 
                 <section className="contact">
                     <h3>{t.contactTitle}</h3>
-                    <button className="cta" onClick={() => navigate('https://subhamsnetworks.in/chat')}><MessageSquare size={18} /> {t.contactBtn}</button>
+                    <button className="cta" onClick={() => navigate('/chat')}><MessageSquare size={18} /> {t.contactBtn}</button>
                 </section>
 
                 <footer><p>{t.footer}</p><p>{t.founderRole}: {FOUNDER}</p></footer>
